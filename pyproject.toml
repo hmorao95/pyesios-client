@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyesios"
+version = "0.1.0"
+description = "A small, friendly Python client for the ESIOS API (Red Eléctrica de España)."
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+authors = [{ name = "Hugo Morão" }]
+keywords = ["esios", "ree", "spain", "electricity", "energy", "redispatch", "api"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Scientific/Engineering",
+    "Intended Audience :: Science/Research",
+]
+dependencies = ["pandas>=1.1"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/hmorao95/pyesios"
+Issues = "https://github.com/hmorao95/pyesios/issues"
+
+[tool.setuptools.packages.find]
+include = ["pyesios*"]
