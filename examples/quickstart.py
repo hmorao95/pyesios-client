@@ -7,6 +7,7 @@ Set your token first (never hard-code it):
 
 Request a free token from consultasios@ree.es.
 """
+
 from pyesios import EsiosClient
 
 client = EsiosClient(cache_dir="~/.cache/esios")  # token read from ESIOS_TOKEN

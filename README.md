@@ -6,7 +6,11 @@ caches responses for reproducibility, and keeps your token out of your code.
 
 ## Install
 
+Requires Python 3.10 or later.
+
 ```bash
+uv add git+https://github.com/hmorao95/pyesios.git
+# or, with pip:
 pip install git+https://github.com/hmorao95/pyesios.git
 ```
 
@@ -28,7 +32,7 @@ The client reads the token from `ESIOS_TOKEN` (or a `token=` argument). It is
 ```python
 from pyesios import EsiosClient
 
-client = EsiosClient(cache_dir="~/.cache/esios")   # token from ESIOS_TOKEN
+client = EsiosClient(cache_dir="~/.cache/esios")  # token from ESIOS_TOKEN
 
 # Find indicator ids by name
 client.search("restricciones")[["id", "name"]]
@@ -37,8 +41,7 @@ client.search("restricciones")[["id", "name"]]
 cost = client.indicator(884, start="2021-01-01", end="2025-12-31", time_trunc="month")
 
 # Filter to peninsular Spain (geo id 8741), hourly
-df = client.indicator(600, start="2025-01-01", end="2025-01-31",
-                      time_trunc="hour", geo_ids=8741)
+df = client.indicator(600, start="2025-01-01", end="2025-01-31", time_trunc="hour", geo_ids=8741)
 ```
 
 `indicator(...)` accepts `start`, `end` (`"YYYY-MM-DD"` or ISO), `time_trunc`
@@ -58,9 +61,15 @@ Run `client.search(...)` to discover the rest of the ~1,900-indicator catalog.
 
 ## Development
 
+The project uses [uv](https://docs.astral.sh/uv/), [ruff](https://docs.astral.sh/ruff/) and
+[ty](https://docs.astral.sh/ty/) from Astral.
+
 ```bash
-pip install -e .[test]
-pytest -q
+uv sync               # create the environment from uv.lock
+uv run ruff format    # format
+uv run ruff check     # lint
+uv run ty check       # type-check
+uv run pytest -q      # test
 ```
 
 Tests mock the HTTP layer, so they need neither a token nor network access.

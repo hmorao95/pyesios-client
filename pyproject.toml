@@ -7,7 +7,7 @@ name = "pyesios"
 version = "0.1.0"
 description = "A small, friendly Python client for the ESIOS API (Red Eléctrica de España)."
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Hugo Morão" }]
 keywords = ["esios", "ree", "spain", "electricity", "energy", "redispatch", "api"]
@@ -17,10 +17,15 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Intended Audience :: Science/Research",
 ]
-dependencies = ["pandas>=1.1"]
+dependencies = ["pandas>=1.5"]
 
-[project.optional-dependencies]
-test = ["pytest>=7"]
+[dependency-groups]
+dev = [
+    "pandas-stubs>=2.0",
+    "pytest>=7",
+    "ruff>=0.6",
+    "ty>=0.0.1a1",
+]
 
 [project.urls]
 Homepage = "https://github.com/hmorao95/pyesios"
@@ -28,3 +33,13 @@ Issues = "https://github.com/hmorao95/pyesios/issues"
 
 [tool.setuptools.packages.find]
 include = ["pyesios*"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

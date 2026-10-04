@@ -6,6 +6,7 @@ Spanish transmission system operator, Red Eléctrica de España. Its
 ``consultasios@ree.es``. The token is read from the ``ESIOS_TOKEN`` environment
 variable or passed to :class:`EsiosClient`; it is never written to disk.
 """
+
 from __future__ import annotations
 
 import json
@@ -49,8 +50,17 @@ class EsiosClient:
         Networking knobs. Retries cover HTTP 429/5xx with exponential backoff.
     """
 
-    def __init__(self, token=None, *, base_url=DEFAULT_BASE_URL, cache_dir=None,
-                 timeout=90, max_retries=3, retry_backoff=2.0, throttle=0.4):
+    def __init__(
+        self,
+        token=None,
+        *,
+        base_url=DEFAULT_BASE_URL,
+        cache_dir=None,
+        timeout=90,
+        max_retries=3,
+        retry_backoff=2.0,
+        throttle=0.4,
+    ):
         self._token = token or os.environ.get("ESIOS_TOKEN")
         self.base_url = base_url.rstrip("/")
         self.cache_dir = Path(cache_dir).expanduser() if cache_dir else None
@@ -104,15 +114,13 @@ class EsiosClient:
                 if exc.code == 401:
                     raise EsiosAuthError("ESIOS rejected the token (HTTP 401).") from exc
                 if exc.code in (429, 500, 502, 503, 504) and attempt < self.max_retries:
-                    time.sleep(self.retry_backoff ** attempt)
+                    time.sleep(self.retry_backoff**attempt)
                     last = exc
                     continue
-                raise EsiosHTTPError(
-                    f"ESIOS returned HTTP {exc.code} for {req.full_url}"
-                ) from exc
+                raise EsiosHTTPError(f"ESIOS returned HTTP {exc.code} for {req.full_url}") from exc
             except urllib.error.URLError as exc:
                 if attempt < self.max_retries:
-                    time.sleep(self.retry_backoff ** attempt)
+                    time.sleep(self.retry_backoff**attempt)
                     last = exc
                     continue
                 raise EsiosError(f"ESIOS request failed: {exc}") from exc
@@ -135,8 +143,17 @@ class EsiosClient:
         return self.indicators(text=text, as_dataframe=as_dataframe)
 
     # -- time series -------------------------------------------------------
-    def indicator(self, indicator_id, *, start=None, end=None, time_trunc="hour",
-                  geo_ids=None, as_dataframe=True, **extra):
+    def indicator(
+        self,
+        indicator_id,
+        *,
+        start=None,
+        end=None,
+        time_trunc="hour",
+        geo_ids=None,
+        as_dataframe=True,
+        **extra,
+    ):
         """Fetch one indicator's time series.
 
         Parameters

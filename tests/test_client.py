@@ -6,17 +6,10 @@ import pytest
 from pyesios import EsiosAuthError, EsiosClient
 
 
-class _FakeResp(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-
 def _fake_urlopen(payload):
-    def _open(req, timeout=None):  # noqa: ARG001
-        return _FakeResp(json.dumps(payload).encode("utf-8"))
+    def _open(req, timeout=None):
+        # io.BytesIO is already a context manager, as urlopen's response is.
+        return io.BytesIO(json.dumps(payload).encode("utf-8"))
 
     return _open
 
