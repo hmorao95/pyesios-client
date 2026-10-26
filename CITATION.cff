@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use this software, please cite it using these metadata."
-title: "pyesios"
+title: "esios-api"
 abstract: >-
   A small, friendly Python client for the ESIOS API of Red Eléctrica de España,
   the Spanish transmission system operator: it searches the indicator catalog,
@@ -15,8 +15,8 @@ authors:
 version: "0.1.0"
 date-released: "2026-09-25"
 license: MIT
-repository-code: "https://github.com/hmorao95/pyesios"
-url: "https://github.com/hmorao95/pyesios"
+repository-code: "https://github.com/hmorao95/esios-api"
+url: "https://github.com/hmorao95/esios-api"
 keywords:
   - esios
   - ree

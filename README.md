@@ -1,6 +1,6 @@
-# pyesios
+# esios-api
 
-[![CI](https://github.com/hmorao95/pyesios/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyesios/actions/workflows/ci.yml)
+[![CI](https://github.com/hmorao95/esios-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/esios-api/actions/workflows/ci.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -32,16 +32,16 @@ Requires Python 3.10 or later. Install from GitHub with
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add git+https://github.com/hmorao95/pyesios.git
+uv add git+https://github.com/hmorao95/esios-api.git
 # or, with pip:
-pip install git+https://github.com/hmorao95/pyesios.git
+pip install git+https://github.com/hmorao95/esios-api.git
 ```
 
 To work on the code instead:
 
 ```bash
-git clone https://github.com/hmorao95/pyesios.git
-cd pyesios
+git clone https://github.com/hmorao95/esios-api.git
+cd esios-api
 uv sync
 ```
 
@@ -149,7 +149,7 @@ Tests mock the HTTP layer, so they need neither a token nor network access.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *pyesios* (version 0.1.0). https://github.com/hmorao95/pyesios
+> Morão, H. (2026). *esios-api* (version 0.1.0). https://github.com/hmorao95/esios-api
 
 ## License
 

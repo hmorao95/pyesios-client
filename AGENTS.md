@@ -5,12 +5,12 @@ may find it useful too.
 
 ## What this is
 
-`pyesios` is a small, typed Python client for the ESIOS API of Red Eléctrica de
-España (the Spanish transmission system operator). It authenticates with a
-personal token, searches the indicator catalog and pulls indicator time series
-(prices, redispatch costs, generation programmes) into tidy pandas DataFrames,
-with retries, throttling, an optional on-disk JSON cache and a python-fire CLI.
-It mirrors the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
+`esios-api` (import name `pyesios`) is a small, typed Python client for the
+ESIOS API of Red Eléctrica de España (the Spanish transmission system
+operator). It authenticates with a personal token, searches the indicator
+catalog and pulls indicator time series (prices, redispatch costs, generation
+programmes) into tidy pandas DataFrames, with retries, throttling, an optional
+on-disk JSON cache and a python-fire CLI. It mirrors the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
 
 Layout:
 

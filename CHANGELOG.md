@@ -27,6 +27,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Repository renamed from `pyesios` to `esios-api`, and the distribution from
+  `pyesios` to `esios-api`. The old distribution name `pyesios` is already
+  taken on PyPI by an unrelated project, which this rename avoids. The import
+  name (`import pyesios`) and the CLI command (`pyesios`) are unchanged.
+  GitHub redirects the old URLs.
 - The package moved from `pyesios/` to `src/pyesios/`. The import name is
   unchanged (`import pyesios`, `pyesios.client`, `pyesios.exceptions`).
 - Build backend switched from setuptools to hatchling.
@@ -52,5 +57,5 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and network errors, and a throttle between requests.
 - `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
 
-[Unreleased]: https://github.com/hmorao95/pyesios/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/hmorao95/pyesios/releases/tag/v0.1.0
+[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/esios-api/releases/tag/v0.1.0

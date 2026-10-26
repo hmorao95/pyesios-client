@@ -1,5 +1,5 @@
 [project]
-name = "pyesios"
+name = "esios-api"
 version = "0.1.0"
 description = "A small, friendly Python client for the ESIOS API (Red Eléctrica de España)."
 readme = "README.md"
@@ -20,9 +20,9 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/hmorao95/pyesios"
-Repository = "https://github.com/hmorao95/pyesios"
-Issues = "https://github.com/hmorao95/pyesios/issues"
+Homepage = "https://github.com/hmorao95/esios-api"
+Repository = "https://github.com/hmorao95/esios-api"
+Issues = "https://github.com/hmorao95/esios-api/issues"
 "Data source" = "https://api.esios.ree.es/"
 
 [project.scripts]
