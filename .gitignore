@@ -2,12 +2,33 @@
 __pycache__/
 *.py[cod]
 *.egg-info/
-build/
-dist/
 .venv/
 venv/
+
+# Build artifacts
+dist/
+build/
+
+# Tooling caches / reports
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Local cache of downloaded ESIOS API responses
 .cache/
+
+# Default outputs folder: keep the folder, ignore everything written into it
+outputs/*
+!outputs/.gitkeep
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
 
 # Never commit secrets. The ESIOS token lives only in the environment.
 .env

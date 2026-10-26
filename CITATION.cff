@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using these metadata."
+title: "pyesios"
+abstract: >-
+  A small, friendly Python client for the ESIOS API of Red Eléctrica de España,
+  the Spanish transmission system operator: it searches the indicator catalog,
+  fetches indicator time series (prices, redispatch costs, generation
+  programmes) as tidy pandas DataFrames and caches responses for
+  reproducibility.
+type: software
+authors:
+  - family-names: "Morão"
+    given-names: "Hugo"
+    email: "132693995+hmorao95@users.noreply.github.com"
+version: "0.1.0"
+date-released: "2026-09-25"
+license: MIT
+repository-code: "https://github.com/hmorao95/pyesios"
+url: "https://github.com/hmorao95/pyesios"
+keywords:
+  - esios
+  - ree
+  - spain
+  - electricity
+  - energy
+  - redispatch
+  - api
+  - python
+references:
+  - type: data
+    title: "ESIOS: Sistema de Información del Operador del Sistema"
+    authors:
+      - name: "Red Eléctrica de España"
+    url: "https://api.esios.ree.es/"
+    notes: "Underlying Spanish electricity system data accessed through the ESIOS API."

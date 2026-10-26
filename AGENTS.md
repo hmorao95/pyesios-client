@@ -1,0 +1,120 @@
+# Agent guide
+
+Instructions for AI coding agents working in this repository. Human contributors
+may find it useful too.
+
+## What this is
+
+`pyesios` is a small, typed Python client for the ESIOS API of Red Eléctrica de
+España (the Spanish transmission system operator). It authenticates with a
+personal token, searches the indicator catalog and pulls indicator time series
+(prices, redispatch costs, generation programmes) into tidy pandas DataFrames,
+with retries, throttling, an optional on-disk JSON cache and a python-fire CLI.
+It mirrors the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
+
+Layout:
+
+- `src/pyesios/`: the package. `client.py` holds `EsiosClient`,
+  `exceptions.py` the error types, `cli.py` the Fire CLI (`_Cli`, `main`);
+  `__init__.py` re-exports; `__main__.py` enables `python -m pyesios`.
+- `tests/`: network-mocked pytest suite, plus one test marked `live`.
+- `examples/`: a runnable quickstart script (linted by ruff).
+- `outputs/`: default destination for CLI extracts (contents gitignored).
+
+## Setup
+
+Managed with [uv](https://docs.astral.sh/uv/). One command:
+
+```bash
+uv sync
+```
+
+Run anything through `uv run` (the console script lives in `.venv`):
+
+```bash
+uv run pyesios --help
+uv run python -m pyesios search restricciones
+```
+
+Live use needs a free token in the `ESIOS_TOKEN` environment variable (request
+one by email from consultasios@ree.es). The test suite does not need one.
+
+## Quality gate (must pass before every commit)
+
+CI runs exactly these; run them locally first:
+
+```bash
+uv run ruff check .
+uv run ruff format --check .
+uv run codespell src tests README.md CHANGELOG.md
+uv run deptry src
+uv run interrogate -c pyproject.toml src tests         # docstring coverage >= 95%
+uv run mypy                                             # strict
+uv run ty check
+uv run pytest                                           # also checks pyproject == CITATION
+```
+
+`uv run pytest -m live` runs one smoke test against the real API (it needs
+`ESIOS_TOKEN`); CI does not.
+
+Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
+wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
+
+## Conventions
+
+- **Docstrings**: Google style: a summary line, an explanatory paragraph where
+  useful, then typed `Args:` / `Returns:` / `Raises:`. `interrogate` and the
+  ruff `D`/`DOC` rules enforce this. Comment non-obvious lines.
+- **Typing**: `mypy --strict` and `ty` must pass; annotate everything. `from
+  __future__ import annotations` is on. Methods whose return type depends on
+  `as_dataframe` use `@overload`.
+- **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff
+  `EM`). Raise the pyesios types (`EsiosError`, `EsiosAuthError`,
+  `EsiosHTTPError`) for API failures.
+- **HTTP**: every request goes through `EsiosClient.raw`, which builds the
+  headers, uses the cache and calls `_urlopen` (retries, backoff, throttle,
+  error mapping). It uses the standard library's `urllib`, not `requests`.
+  `base_url` must be `http(s)`; keep that check, it is what makes the
+  `urlopen` calls safe.
+- **Secrets**: the token travels only in the `x-api-key` header. It is never
+  logged, written to a file, put in a cache filename or in an error message.
+  Keep it that way.
+- **Line length**: formatter targets 88; `E501` allows up to 150.
+- **Imports**: absolute imports only; fire is imported lazily inside `main()` on
+  purpose.
+
+## Tests
+
+- Never hit the network in the default run. Replace `urllib.request.urlopen`
+  with the `FakeUrlopen` in `tests/test_client.py` (via `_install`), and record
+  sleeps with the `no_sleep` fixture.
+- CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
+- Add tests for every new behaviour; keep coverage healthy.
+
+## Dependencies
+
+- Add runtime deps with `uv add <pkg>`; dev/typing deps go in the `dev`/`typing`
+  groups in `pyproject.toml`.
+- A dependency used only at runtime by pandas (e.g. `openpyxl`, `pyarrow`) must
+  be added to `[tool.deptry.per_rule_ignores] DEP002`, since it is not imported
+  directly.
+
+## Git and releases
+
+- Work on a branch (`feature/…`, `fix/…`, `chore/…`), open a PR, and squash-merge
+  once CI is green. Reference issues with `Closes #N`.
+- **Commit as the repo owner. Never add a Co-Authored-By / AI-authorship trailer
+  to commits, tags or PRs.** Do not skip hooks or bypass signing.
+- **Releasing** (SemVer): after merging to `main`,
+  1. move the `[Unreleased]` changelog items under a new `## [X.Y.Z] - <date>`
+     section and update the compare links at the bottom;
+  2. bump the version in **`pyproject.toml`**, **`CITATION.cff`**, the README
+     citation line, **`src/pyesios/__init__.py`** (`__version__`) and
+     **`uv.lock`** (`uv lock`);
+  3. commit, push, wait for CI;
+  4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
+- Publishing: a published GitHub release triggers
+  `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
+  Publishing, no token). The package is not on PyPI yet, so the `pypi`
+  environment and trusted publisher must be set up first. The publish job
+  re-checks that the tag, `pyproject` and `CITATION` versions all agree.

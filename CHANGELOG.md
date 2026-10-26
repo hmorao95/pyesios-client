@@ -1,0 +1,56 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com),
+and this project adheres to [Semantic Versioning](https://semver.org).
+
+## [Unreleased]
+
+### Added
+
+- Command-line interface built with python-fire: the `pyesios` console script
+  and `python -m pyesios`, with `indicators`, `search`, `indicator` (prints the
+  series, or writes CSV/JSON with `--out`; a bare filename goes to `outputs/`)
+  and `raw` subcommands, plus a `--cache_dir` flag. `fire` is now a runtime
+  dependency; it is imported only when the CLI runs.
+- `pyesios.main` re-exported as the CLI entry point.
+- Full type annotations and a `py.typed` marker. `indicators()`, `search()` and
+  `indicator()` have `@overload`s, so type checkers know `as_dataframe=False`
+  returns the raw list or dict.
+- `CHANGELOG.md`, `CITATION.cff`, `AGENTS.md`, `CLAUDE.md`, a pre-commit config
+  and a `publish.yml` workflow (PyPI Trusted Publishing on a GitHub release).
+- Tests for retries, error mapping, the on-disk cache, the CLI, `python -m` and
+  a check that `pyproject.toml`, `CITATION.cff`, the README citation and
+  `pyesios.__version__` agree. A live smoke test is marked `live` and
+  deselected by default.
+
+### Changed
+
+- The package moved from `pyesios/` to `src/pyesios/`. The import name is
+  unchanged (`import pyesios`, `pyesios.client`, `pyesios.exceptions`).
+- Build backend switched from setuptools to hatchling.
+- `EsiosClient` now raises `ValueError` if `base_url` is not an `http(s)` URL,
+  since `urllib` would otherwise also open `file://` and other schemes.
+- `pandas` is imported when `pyesios.client` is imported rather than on first
+  use.
+- Quality gate aligned with `eia-api`: the full ruff rule set (`preview`,
+  Google docstrings), `mypy --strict`, `ty`, codespell, deptry, interrogate
+  (docstring coverage >= 95%) and pytest with coverage, all run in CI.
+- Docstrings converted from NumPy to Google style.
+
+## [0.1.0] - 2026-09-25
+
+### Added
+
+- `EsiosClient` for the ESIOS API, with the token read from the constructor or
+  the `ESIOS_TOKEN` environment variable.
+- `indicators()` / `search()` for the indicator catalog and `indicator()` for a
+  time series as a tidy DataFrame (parsed UTC `datetime`, `geo_ids` filter,
+  `time_trunc`), plus `raw()` for any endpoint.
+- Optional on-disk JSON cache, retries with exponential backoff on HTTP 429/5xx
+  and network errors, and a throttle between requests.
+- `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
+
+[Unreleased]: https://github.com/hmorao95/pyesios/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/hmorao95/pyesios/releases/tag/v0.1.0

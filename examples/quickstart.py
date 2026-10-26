@@ -1,4 +1,5 @@
-"""Quickstart for pyesios.
+"""
+Quickstart for pyesios.
 
 Set your token first (never hard-code it):
 
@@ -7,6 +8,8 @@ Set your token first (never hard-code it):
 
 Request a free token from consultasios@ree.es.
 """
+
+from __future__ import annotations
 
 from pyesios import EsiosClient
 
