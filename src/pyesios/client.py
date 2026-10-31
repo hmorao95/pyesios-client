@@ -10,6 +10,7 @@ variable or passed to :class:`EsiosClient`; it is never written to disk.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -47,6 +48,9 @@ _ISO_DATE_LENGTH = 10  # len("YYYY-MM-DD")
 _HTTP_UNAUTHORIZED = 401
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 _ALLOWED_SCHEMES = ("http", "https")
+# Version prefix of on-disk cache filenames. Bump it whenever the key scheme
+# changes so entries written under an older scheme can never be served.
+_CACHE_KEY_VERSION = "v2"
 
 # The package logger. As a library it only emits records; the NullHandler keeps
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
@@ -114,6 +118,40 @@ def _register_secret(token: str | None) -> None:
     """
     if token and len(token) >= _MIN_SECRET_LENGTH:
         _REDACT_FILTER.secrets.add(token)
+
+
+def _cache_key(prefix: str, path: str, params: dict[str, Any]) -> str:
+    """
+    Derive an on-disk cache file stem from the full request.
+
+    The key hashes the API path together with *every* query parameter, so two
+    requests that differ in any parameter (``geo_ids[]``, ``locale``, a time
+    of day, ...) never share a cache entry. Parameters are normalised the way
+    ``urlencode(..., doseq=True)`` sends them: values become strings, a scalar
+    equals a one-element list, and list values are sorted, so key order and
+    list order do not matter. The token travels in a header and is not part of
+    ``path`` or ``params``, so it never enters the key.
+
+    Args:
+        prefix (str): A readable stem, e.g. ``"ind_44"``.
+        path (str): The API path, e.g. ``"/indicators/44"``.
+        params (dict[str, Any]): The query parameters of the request.
+
+    Returns:
+        str: ``"<version>_<prefix>_<hash>"``, safe as a filename stem.
+    """
+    normalised = {
+        str(key): sorted(
+            str(v)
+            for v in (
+                value if isinstance(value, (list, tuple, set, frozenset)) else [value]
+            )
+        )
+        for key, value in params.items()
+    }
+    blob = json.dumps([path, normalised], sort_keys=True, ensure_ascii=False)
+    digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+    return f"{_CACHE_KEY_VERSION}_{prefix}_{digest}"
 
 
 def _fmt(value: str | date, *, end_of_day: bool) -> str:
@@ -521,15 +559,14 @@ class EsiosClient:
             )
         params.update(extra)
 
-        cache_key = None
-        if self.cache_dir:
-            cache_key = (
-                f"ind_{indicator_id}_{params.get('start_date', '')[:10]}"
-                f"_{params.get('end_date', '')[:10]}_{time_trunc}"
-            )
-        ind: dict[str, Any] = self.raw(
-            f"/indicators/{indicator_id}", params, cache_key=cache_key
-        ).get("indicator", {})
+        path = f"/indicators/{indicator_id}"
+        # The key covers the path and all query parameters (see _cache_key).
+        cache_key = (
+            _cache_key(f"ind_{indicator_id}", path, params) if self.cache_dir else None
+        )
+        ind: dict[str, Any] = self.raw(path, params, cache_key=cache_key).get(
+            "indicator", {}
+        )
         _log.info(
             "Fetched %d values for indicator %s",
             len(ind.get("values", [])),

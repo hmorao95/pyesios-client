@@ -172,8 +172,96 @@ def test_cache_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> No
     first = client.indicator(44, start="2024-01-01", end="2024-01-31")
     second = client.indicator(44, start="2024-01-01", end="2024-01-31")
     assert len(fake.requests) == 1
-    assert (tmp_path / "ind_44_2024-01-01_2024-01-31_hour.json").exists()
+    [cached] = tmp_path.glob("*.json")
+    assert cached.name.startswith("v2_ind_44_")
     pd.testing.assert_frame_equal(first, second)
+
+
+def _named(name: str) -> dict[str, Any]:
+    """Build an indicator payload whose ``name`` identifies the response."""
+    return {"indicator": {"name": name, "values": [{"value": 1.0}]}}
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ({"geo_ids": 8741}, {"geo_ids": 8742}),
+        ({"geo_ids": [8741]}, {"geo_ids": [8741, 8742]}),
+        ({}, {"geo_ids": 8741}),
+        ({}, {"locale": "en"}),
+        ({"locale": "es"}, {"locale": "en"}),
+        ({"time_trunc": "hour"}, {"time_trunc": "day"}),
+        ({"start": "2024-01-01T00:00:00"}, {"start": "2024-01-01T12:00:00"}),
+    ],
+)
+def test_cache_misses_when_any_param_differs(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    first: dict[str, Any],
+    second: dict[str, Any],
+) -> None:
+    """Requests differing only in geo_ids or another parameter do not collide."""
+    fake = _install(monkeypatch, _named("first"), _named("second"))
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    base: dict[str, Any] = {"start": "2024-01-01", "end": "2024-01-31"}
+    one = client.indicator(44, as_dataframe=False, **{**base, **first})
+    two = client.indicator(44, as_dataframe=False, **{**base, **second})
+    assert (one["name"], two["name"]) == ("first", "second")
+    assert len(fake.requests) == 2
+    assert len(list(tmp_path.glob("*.json"))) == 2
+
+
+def test_cache_key_ignores_param_and_list_order(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Equivalent requests share an entry whatever the param or list order."""
+    fake = _install(monkeypatch, _named("first"), _named("second"))
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    one = client.indicator(
+        44, geo_ids=[8741, 8742], locale="en", tz="UTC", as_dataframe=False
+    )
+    two = client.indicator(
+        44, tz="UTC", geo_ids=(8742, 8741), locale="en", as_dataframe=False
+    )
+    three = client.indicator(
+        44, geo_ids={"8742", "8741"}, tz="UTC", locale="en", as_dataframe=False
+    )
+    assert one["name"] == two["name"] == three["name"] == "first"
+    assert len(fake.requests) == 1
+    # A scalar is sent exactly like a one-element list, so it shares the entry.
+    client.indicator(44, geo_ids=8741, as_dataframe=False)
+    client.indicator(44, geo_ids=[8741], as_dataframe=False)
+    assert len(fake.requests) == 2
+
+
+def test_cache_key_never_contains_the_token(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Neither the cache filename nor its content includes the token."""
+    token = "s3cr3t-token-value-that-must-not-leak"
+    _install(monkeypatch, INDICATOR_PAYLOAD)
+    client = EsiosClient(token=token, throttle=0, cache_dir=tmp_path)
+    client.indicator(44, start="2024-01-01", geo_ids=8741, locale="en")
+    [cached] = tmp_path.glob("*.json")
+    assert token not in cached.name
+    assert token not in cached.read_text(encoding="utf-8")
+    # The key depends only on path and params, so another token reuses it.
+    other = EsiosClient(token="another-token-entirely", throttle=0, cache_dir=tmp_path)
+    other.indicator(44, start="2024-01-01", geo_ids=8741, locale="en")
+    assert list(tmp_path.glob("*.json")) == [cached]
+
+
+def test_old_cache_entries_are_not_served(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A file under the pre-fix key scheme is ignored, not returned."""
+    stale = tmp_path / "ind_44_2024-01-01_2024-01-31_hour.json"
+    stale.write_text(json.dumps(_named("stale")), encoding="utf-8")
+    fake = _install(monkeypatch, _named("fresh"))
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    ind = client.indicator(44, start="2024-01-01", end="2024-01-31", as_dataframe=False)
+    assert ind["name"] == "fresh"
+    assert len(fake.requests) == 1
 
 
 def test_retries_then_succeeds(
@@ -401,7 +489,8 @@ def test_cache_hit_is_logged(
     client.indicator(44, start="2024-01-01", end="2024-01-31")
     with caplog.at_level(logging.DEBUG, logger="pyesios"):
         client.indicator(44, start="2024-01-01", end="2024-01-31")
-    assert "Cache hit: ind_44_2024-01-01_2024-01-31_hour.json" in caplog.text
+    [cached] = tmp_path.glob("*.json")
+    assert f"Cache hit: {cached.name}" in caplog.text
 
 
 def test_retries_are_logged(

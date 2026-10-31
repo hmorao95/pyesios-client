@@ -68,6 +68,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+- On-disk cache collisions: the `indicator()` cache key used only the indicator
+  id, the start/end *dates* and `time_trunc`, so requests differing only in
+  `geo_ids`, extra query parameters (e.g. `locale`) or the time of day of
+  `start`/`end` silently returned the first request's cached data. The key is
+  now a hash of the path and all query parameters (sorted, list values in a
+  stable order; the token is never part of it). Cache files are now named
+  `v2_ind_<id>_<hash>.json`; files from the old scheme no longer match and are
+  never served (they can be deleted).
+
 - `pyesios indicator --start/--end` with a digits-only value: Fire turns
   `--start 2023` into the integer 2023, which reached the API unpadded as
   `start_date=2023`. A bare year now means the whole year (`--start 2023` is
