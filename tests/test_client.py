@@ -10,14 +10,17 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import os
 import runpy
+import sys
 import urllib.error
 import urllib.request
 from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+import colorlog
 import fire
 import pandas as pd
 import pytest
@@ -26,6 +29,9 @@ import pyesios
 from pyesios import EsiosAuthError, EsiosClient, EsiosError, EsiosHTTPError
 from pyesios import cli as esios_cli
 from pyesios import client as esios_client
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -292,6 +298,218 @@ def test_python_dash_m_runs_main(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fire, "Fire", lambda *_a, **k: calls.append(k["name"]))
     runpy.run_module("pyesios", run_name="__main__")
     assert calls == ["pyesios"]
+
+
+# --------------------------------------------------------------------------- #
+# Logging
+# --------------------------------------------------------------------------- #
+
+
+@pytest.fixture(autouse=True)
+def _reset_package_logger() -> Iterator[None]:
+    """Undo any CLI logging setup a test made, so tests stay independent."""
+    yield
+    log = logging.getLogger("pyesios")
+    for handler in list(log.handlers):
+        if getattr(handler, esios_cli._CLI_HANDLER_FLAG, False):
+            log.removeHandler(handler)
+            handler.close()
+    log.setLevel(logging.NOTSET)
+
+
+def test_request_logs_without_the_token(
+    monkeypatch: pytest.MonkeyPatch,
+    no_sleep: list[float],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Request, status, throttle and summary lines are logged; the token never is."""
+    canary = "canary-esios-0123456789abcdef"
+    _install(monkeypatch, INDICATOR_PAYLOAD)
+    client = EsiosClient(token=canary, throttle=0.4)
+    with caplog.at_level(logging.DEBUG, logger="pyesios"):
+        client.indicator(44, start="2024-01-01", end="2024-01-01")
+    assert "GET https://api.esios.ree.es/indicators/44?start_date=" in caplog.text
+    assert "HTTP 200 in" in caplog.text
+    assert "Throttling: sleeping 0.400s" in caplog.text
+    assert "Fetched 2 values for indicator 44" in caplog.text
+    assert canary not in caplog.text
+
+
+def test_catalog_summary_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A catalog listing reports its size at INFO."""
+    _install(monkeypatch, CATALOG_PAYLOAD)
+    with caplog.at_level(logging.INFO, logger="pyesios"):
+        EsiosClient(token="dummy", throttle=0).search("restricciones")
+    assert "Fetched 1 indicators from the catalog" in caplog.text
+
+
+def test_cache_hit_is_logged(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A response served from the disk cache says so at DEBUG."""
+    _install(monkeypatch, INDICATOR_PAYLOAD)
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    client.indicator(44, start="2024-01-01", end="2024-01-31")
+    with caplog.at_level(logging.DEBUG, logger="pyesios"):
+        client.indicator(44, start="2024-01-01", end="2024-01-31")
+    assert "Cache hit: ind_44_2024-01-01_2024-01-31_hour.json" in caplog.text
+
+
+def test_retries_are_logged(
+    monkeypatch: pytest.MonkeyPatch,
+    no_sleep: list[float],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Each retry is a WARNING naming the reason and the delay."""
+    _install(
+        monkeypatch, _http_error(429), urllib.error.URLError("down"), CATALOG_PAYLOAD
+    )
+    with caplog.at_level(logging.WARNING, logger="pyesios"):
+        EsiosClient(token="dummy", throttle=0).indicators()
+    assert "HTTP 429; retrying in 1.0s (attempt 2 of 4)" in caplog.text
+    assert "Network error: down; retrying in 2.0s (attempt 3 of 4)" in caplog.text
+
+
+@pytest.mark.parametrize("logger_name", ["urllib3.connectionpool", "pyesios"])
+def test_registered_token_is_redacted(
+    logger_name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A registered token is masked wherever it appears in a record."""
+    canary = "canary-esios-fedcba9876543210"
+    EsiosClient(token=canary)
+    with caplog.at_level(logging.DEBUG, logger=logger_name):
+        logging.getLogger(logger_name).debug("header x-api-key: %s", canary)
+    assert canary not in caplog.text
+    assert "header x-api-key: ***" in caplog.text
+
+
+def test_short_tokens_are_not_registered() -> None:
+    """A tiny token is not masked as plain text, which would mangle other words."""
+    EsiosClient(token="k")
+    assert "k" not in esios_client._REDACT_FILTER.secrets
+
+
+def test_cli_write_is_logged(
+    cli: esios_cli._Cli,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Writing an extract is reported at INFO."""
+    _install(monkeypatch, INDICATOR_PAYLOAD)
+    with caplog.at_level(logging.INFO, logger="pyesios"):
+        fire.Fire(cli, command=["indicator", "44", "--out", "a.csv"])
+    assert f"Wrote 2 rows to {Path('outputs') / 'a.csv'}" in caplog.text
+
+
+def test_configure_logging_rejects_unknown_level() -> None:
+    """A misspelled level is a clear error, not a silent default."""
+    with pytest.raises(ValueError, match="log_level must be one of"):
+        esios_cli._configure_logging("loud")
+
+
+def test_configure_logging_does_not_stack_handlers() -> None:
+    """Reconfiguring replaces the CLI handlers instead of adding more."""
+    esios_cli._configure_logging("INFO")
+    esios_cli._configure_logging("DEBUG")
+    log = logging.getLogger("pyesios")
+    ours = [h for h in log.handlers if getattr(h, esios_cli._CLI_HANDLER_FLAG, False)]
+    assert len(ours) == 1
+    assert log.level == logging.DEBUG
+
+
+def test_configure_logging_console_goes_to_stderr(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Console log lines go to stderr so stdout stays pipeable."""
+    esios_cli._configure_logging("INFO")
+    logging.getLogger("pyesios").info("hello from the log")
+    captured = capsys.readouterr()
+    assert "hello from the log" in captured.err
+    assert "hello from the log" not in captured.out
+
+
+def test_configure_logging_file_gets_debug(tmp_path: Path) -> None:
+    """The log file records DEBUG lines even when the console is quieter."""
+    log_file = tmp_path / "run.log"
+    esios_cli._configure_logging("WARNING", str(log_file))
+    logging.getLogger("pyesios").debug("detail for the file")
+    text = log_file.read_text(encoding="utf-8")
+    assert "pyesios - DEBUG - detail for the file" in text
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["--log-level", "info", "indicators"],
+        ["indicators", "--log-level", "info"],
+    ],
+)
+def test_cli_log_level_flag(
+    command: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    no_sleep: list[float],
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """--log-level works before or after the subcommand."""
+    monkeypatch.setenv("ESIOS_TOKEN", "dummy")
+    _install(monkeypatch, CATALOG_PAYLOAD)
+    out = fire.Fire(esios_cli._Cli, command=command)
+    assert "884" in out
+    assert logging.getLogger("pyesios").level == logging.INFO
+    captured = capsys.readouterr()
+    assert "Fetched 1 indicators" in captured.err
+    assert "Fetched 1 indicators" not in captured.out
+
+
+def test_cli_bare_log_file_goes_to_outputs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A bare --log-file name is written into ``outputs/``."""
+    monkeypatch.chdir(tmp_path)
+    esios_cli._Cli(log_file="run.log")
+    logging.getLogger("pyesios").debug("into the file")
+    assert "into the file" in (tmp_path / "outputs" / "run.log").read_text("utf-8")
+
+
+def _raise_kaboom() -> None:
+    """Raise an error, so a test can log a real traceback."""
+    msg = "kaboom"
+    raise RuntimeError(msg)
+
+
+def test_log_file_traceback_has_no_color(tmp_path: Path) -> None:
+    """A traceback colored on the console is written plain to the log file."""
+    log_file = tmp_path / "run.log"
+    esios_cli._configure_logging("DEBUG", str(log_file))
+    log = logging.getLogger("pyesios")
+    for handler in log.handlers:
+        if isinstance(handler.formatter, colorlog.ColoredFormatter):
+            handler.formatter.force_color = True
+    try:
+        _raise_kaboom()
+    except RuntimeError as exc:
+        log.debug("Command failed", exc_info=exc)
+    text = log_file.read_text(encoding="utf-8")
+    assert "RuntimeError: kaboom" in text
+    assert "\x1b[" not in text
+
+
+def test_main_writes_traceback_to_log_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """On an expected error the log file keeps the full traceback."""
+    log_file = tmp_path / "esios.log"
+    monkeypatch.setattr(
+        sys, "argv", ["pyesios", "--log-file", str(log_file), "indicators"]
+    )
+    monkeypatch.delenv("ESIOS_TOKEN", raising=False)
+    with pytest.raises(SystemExit):
+        esios_cli.main()
+    text = log_file.read_text(encoding="utf-8")
+    assert "Command failed" in text
+    assert "Traceback" in text
 
 
 # --------------------------------------------------------------------------- #

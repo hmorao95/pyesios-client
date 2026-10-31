@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- Logging: the library now logs to the `pyesios` logger (silent by default via a
+  `NullHandler`). Requests, HTTP status and timing, cache hits and throttle
+  sleeps are logged at DEBUG, retries at WARNING, and a summary per fetch and
+  per CLI file write at INFO.
+- CLI flags `--log-level` (colored console output on stderr, via `colorlog`) and
+  `--log-file` (appends a full DEBUG log with timestamps), accepted with any
+  command. On a failed command the traceback goes to the log.
+- The token is masked as `***` in log records from the `pyesios` and
+  `urllib3.connectionpool` loggers (it travels in a header, so it is not in
+  logged URLs to begin with).
 - Command-line interface built with python-fire: the `pyesios` console script
   and `python -m pyesios`, with `indicators`, `search`, `indicator` (prints the
   series, or writes CSV/JSON with `--out`; a bare filename goes to `outputs/`)

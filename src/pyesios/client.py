@@ -11,6 +11,7 @@ variable or passed to :class:`EsiosClient`; it is never written to disk.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import time
 import urllib.error
@@ -33,6 +34,73 @@ _ISO_DATE_LENGTH = 10  # len("YYYY-MM-DD")
 _HTTP_UNAUTHORIZED = 401
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 _ALLOWED_SCHEMES = ("http", "https")
+
+# The package logger. As a library it only emits records; the NullHandler keeps
+# them silent until an application (or the CLI, see ``cli._configure_logging``)
+# attaches a handler, e.g. ``logging.getLogger("pyesios").setLevel("DEBUG")``.
+_log = logging.getLogger("pyesios")
+_log.addHandler(logging.NullHandler())
+
+# Tokens shorter than this are not registered for masking: replacing a tiny
+# string everywhere would mangle unrelated text. Real ESIOS tokens are 64
+# characters long.
+_MIN_SECRET_LENGTH = 8
+
+
+class _RedactKeyFilter(logging.Filter):
+    """
+    Remove registered tokens from log records.
+
+    The token travels only in the ``x-api-key`` header, which neither this
+    package nor ``urllib`` logs, so no URL pattern is needed. The filter sits on
+    the package logger (and on ``urllib3.connectionpool``, for applications
+    that route the same requests through it) as a safety net: every registered
+    token is replaced with ``***`` wherever it appears. Records are never
+    dropped, only their text changes.
+    """
+
+    def __init__(self) -> None:
+        """Start with no registered tokens."""
+        super().__init__()
+        self.secrets: set[str] = set()
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        """
+        Redact registered tokens from a record's message.
+
+        Args:
+            record (logging.LogRecord): The record about to be emitted.
+
+        Returns:
+            bool: Always ``True``: the record is kept, only its text changes.
+        """
+        message = record.getMessage()
+        cleaned = message
+        for secret in self.secrets:
+            cleaned = cleaned.replace(secret, "***")
+        if cleaned != message:
+            # Freeze the cleaned text so later formatting cannot re-insert it.
+            record.msg, record.args = cleaned, ()
+        return True
+
+
+# One filter instance for the process; every token a client uses is registered
+# on it (see ``_register_secret``).
+_REDACT_FILTER = _RedactKeyFilter()
+for _name in ("urllib3.connectionpool", "pyesios"):
+    logging.getLogger(_name).addFilter(_REDACT_FILTER)
+
+
+def _register_secret(token: str | None) -> None:
+    """
+    Register a token with the redaction filter.
+
+    Args:
+        token (str | None): The token to scrub from logs; ``None`` or a token
+            shorter than ``_MIN_SECRET_LENGTH`` is ignored.
+    """
+    if token and len(token) >= _MIN_SECRET_LENGTH:
+        _REDACT_FILTER.secrets.add(token)
 
 
 def _fmt(value: str | date, *, end_of_day: bool) -> str:
@@ -100,6 +168,7 @@ class EsiosClient:
             ValueError: If ``base_url`` is not an ``http`` or ``https`` URL.
         """
         self._token = token or os.environ.get("ESIOS_TOKEN")
+        _register_secret(self._token)
         self.base_url = base_url.rstrip("/")
         # urllib also opens file:// and other schemes; only allow web URLs.
         if urllib.parse.urlsplit(self.base_url).scheme not in _ALLOWED_SCHEMES:
@@ -161,6 +230,7 @@ class EsiosClient:
         if self.cache_dir and cache_key:
             cache_file = self.cache_dir / f"{cache_key}.json"
             if cache_file.exists():
+                _log.debug("Cache hit: %s", cache_file.name)
                 cached: dict[str, Any] = json.loads(
                     cache_file.read_text(encoding="utf-8")
                 )
@@ -170,10 +240,30 @@ class EsiosClient:
             url += "?" + urllib.parse.urlencode(params, doseq=True)
         # The scheme is checked in __init__, so this only ever opens http(s).
         req = urllib.request.Request(url, headers=self._headers())  # ruff: ignore[suspicious-url-open-usage]
+        # The URL carries no token (it travels in a header).
+        _log.debug("GET %s", url)
         data = self._urlopen(req)
         if cache_file is not None:
             cache_file.write_text(json.dumps(data), encoding="utf-8")
         return data
+
+    def _backoff(self, attempt: int, reason: str) -> None:
+        """
+        Sleep before retry number ``attempt + 1``, logging why at WARNING.
+
+        Args:
+            attempt (int): The zero-based attempt that just failed.
+            reason (str): What went wrong, e.g. ``HTTP 503``.
+        """
+        delay = self.retry_backoff**attempt
+        _log.warning(
+            "%s; retrying in %.1fs (attempt %d of %d)",
+            reason,
+            delay,
+            attempt + 2,
+            self.max_retries + 1,
+        )
+        time.sleep(delay)
 
     def _urlopen(self, req: urllib.request.Request) -> dict[str, Any]:
         """
@@ -193,31 +283,36 @@ class EsiosClient:
         """
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            started = time.monotonic()
             # Retrying needs the try inside the loop; the overhead is irrelevant
             # next to a network round trip.
             try:
                 # The scheme is checked in __init__, so this only opens http(s).
                 with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # ruff: ignore[suspicious-url-open-usage]
                     payload: dict[str, Any] = json.load(resp)
-            except urllib.error.HTTPError as exc:  # ruff: ignore[try-except-in-loop]
+                    status = getattr(resp, "status", 200)
+            except urllib.error.HTTPError as exc:
+                _log.debug("HTTP %s in %.2fs", exc.code, time.monotonic() - started)
                 if exc.code == _HTTP_UNAUTHORIZED:
                     msg = "ESIOS rejected the token (HTTP 401)."
                     raise EsiosAuthError(msg) from exc
                 if exc.code in _RETRYABLE_STATUS and attempt < self.max_retries:
-                    time.sleep(self.retry_backoff**attempt)
+                    self._backoff(attempt, f"HTTP {exc.code}")
                     last = exc
                     continue
                 msg = f"ESIOS returned HTTP {exc.code} for {req.full_url}"
                 raise EsiosHTTPError(msg) from exc
             except urllib.error.URLError as exc:
                 if attempt < self.max_retries:
-                    time.sleep(self.retry_backoff**attempt)
+                    self._backoff(attempt, f"Network error: {exc.reason}")
                     last = exc
                     continue
                 msg = f"ESIOS request failed: {exc}"
                 raise EsiosError(msg) from exc
             else:
+                _log.debug("HTTP %s in %.2fs", status, time.monotonic() - started)
                 if self.throttle:
+                    _log.debug("Throttling: sleeping %.3fs", self.throttle)
                     time.sleep(self.throttle)
                 return payload
         msg = f"ESIOS request failed after retries: {last}"
@@ -253,6 +348,7 @@ class EsiosClient:
         rows: list[dict[str, Any]] = self.raw("/indicators", params).get(
             "indicators", []
         )
+        _log.info("Fetched %d indicators from the catalog", len(rows))
         if not as_dataframe:
             return rows
         return pd.DataFrame(rows)
@@ -379,6 +475,11 @@ class EsiosClient:
         ind: dict[str, Any] = self.raw(
             f"/indicators/{indicator_id}", params, cache_key=cache_key
         ).get("indicator", {})
+        _log.info(
+            "Fetched %d values for indicator %s",
+            len(ind.get("values", [])),
+            indicator_id,
+        )
         if not as_dataframe:
             return ind
 

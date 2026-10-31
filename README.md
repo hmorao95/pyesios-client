@@ -120,6 +120,40 @@ gitignored); pass a path with a directory to write elsewhere. A `.json` suffix
 writes JSON records, anything else CSV. `--geo_ids` takes one id or a list:
 `--geo_ids '[8741,8742]'`.
 
+`--log-level` and `--log-file` work with any command; see [Logging](#logging).
+
+## Logging
+
+The library logs to the `pyesios` logger and stays silent until you attach a
+handler. Requests (the URL, which carries no token), HTTP status and timing,
+cache hits and throttle sleeps go out at `DEBUG`; retries at `WARNING`; one
+summary line per fetch (and per file the CLI writes) at `INFO`. The token
+travels only in the `x-api-key` header and is never logged; as a safety net, a
+registered token that reaches the `pyesios` or `urllib3.connectionpool` loggers
+is masked as `***`.
+
+```python
+import logging
+
+logging.basicConfig(format="%(asctime)s %(name)s %(levelname)s %(message)s")
+logging.getLogger("pyesios").setLevel(logging.INFO)
+```
+
+On the command line, two flags work with any command (before or after it):
+
+```bash
+# Colored log lines on stderr; stdout keeps only the command's output
+uv run pyesios indicator 884 --start 2024-01-01 --end 2024-01-31 --log-level info
+
+# Also append a full DEBUG log with timestamps (bare names go to outputs/)
+uv run pyesios --log-file esios.log indicator 44 --start 2024-01-01 --end 2024-01-31 --out pvp.csv
+```
+
+`--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
+CLI quiet) or `error`. When a command fails, the short error is printed as before
+and the full traceback goes to the log (visible with `--log-level debug`, always
+kept in `--log-file`).
+
 ## Development
 
 The project uses [uv](https://docs.astral.sh/uv/), [ruff](https://docs.astral.sh/ruff/),

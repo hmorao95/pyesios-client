@@ -77,8 +77,9 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   `base_url` must be `http(s)`; keep that check, it is what makes the
   `urlopen` calls safe.
 - **Secrets**: the token travels only in the `x-api-key` header. It is never
-  logged, written to a file, put in a cache filename or in an error message.
-  Keep it that way.
+  logged, written to a file, put in a cache filename or in an error message;
+  `_RedactKeyFilter` also masks it in log records as a safety net. Keep it
+  that way.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 - **Imports**: absolute imports only; fire is imported lazily inside `main()` on
   purpose.
