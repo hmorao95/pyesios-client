@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   (docstring coverage >= 95%) and pytest with coverage, all run in CI.
 - Docstrings converted from NumPy to Google style.
 
+### Fixed
+
+- `pyesios indicator --start/--end` with a digits-only value: Fire turns
+  `--start 2023` into the integer 2023, which reached the API unpadded as
+  `start_date=2023`. A bare year now means the whole year (`--start 2023` is
+  2023-01-01, `--end 2023` is 2023-12-31, inclusive); any other digits-only value
+  (such as `20240101`) is rejected with a one-line `Error:` before any request.
+
 ## [0.1.0] - 2026-09-25
 
 ### Added

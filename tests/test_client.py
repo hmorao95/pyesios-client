@@ -15,6 +15,7 @@ import os
 import runpy
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from email.message import Message
 from pathlib import Path
@@ -268,6 +269,51 @@ def test_cli_indicator_and_raw(
         ]
         == "Combined cycle PVP"
     )
+
+
+def test_cli_indicator_bare_year(
+    cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Fire turns ``--start 2023`` into an int; it is read as the whole year."""
+    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    fire.Fire(cli, command=["indicator", "44", "--start", "2023", "--end", "2023"])
+    query = urllib.parse.parse_qs(
+        urllib.parse.urlsplit(fake.requests[-1].full_url).query
+    )
+    assert query["start_date"] == ["2023-01-01T00:00:00"]
+    assert query["end_date"] == ["2023-12-31T23:59:59"]
+
+
+@pytest.mark.parametrize("value", ["20240101", "202401"])
+def test_cli_indicator_rejects_other_digit_dates(
+    cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    """Digits-only dates other than a year fail before any request is sent."""
+    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    with pytest.raises(ValueError, match="start must be YYYY-MM-DD"):
+        fire.Fire(cli, command=["indicator", "44", "--start", value])
+    assert fake.requests == []
+
+
+def test_main_reports_bad_date_briefly(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``main`` turns a digits-only non-year date into a one-line error."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ESIOS_TOKEN", "dummy")
+    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    monkeypatch.setattr(
+        sys, "argv", ["pyesios", "indicator", "44", "--end", "20240131"]
+    )
+    with pytest.raises(SystemExit) as info:
+        esios_cli.main()
+    assert info.value.code == 1
+    err = capsys.readouterr().err
+    assert err.startswith("Error: end must be YYYY-MM-DD")
+    assert "Traceback" not in err
+    assert fake.requests == []
 
 
 def test_cli_init_reads_cache_dir(tmp_path: Path) -> None:

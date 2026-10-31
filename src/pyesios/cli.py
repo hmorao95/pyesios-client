@@ -31,6 +31,9 @@ _LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 # stacking duplicates.
 _CLI_HANDLER_FLAG = "_pyesios_cli_handler"
 
+# Digits in a bare year such as ``2024``, accepted for ``--start``/``--end``.
+_YEAR_LENGTH = 4
+
 
 class _PlainFormatter(logging.Formatter):
     """
@@ -126,6 +129,39 @@ def _configure_logging(
         _log.addHandler(handler)
     # The logger must pass the most verbose level any handler wants.
     _log.setLevel(logging.DEBUG if log_file else console_level)
+
+
+def _date_arg(value: object, *, end: bool) -> str | None:
+    """
+    Turn a ``--start``/``--end`` value from the command line into date text.
+
+    Fire parses digits-only values as numbers, so ``--start 2023`` arrives as
+    the integer 2023 and would otherwise reach the API as ``start_date=2023``,
+    which is not a date ESIOS documents. A bare four-digit year is read as the
+    whole year (the first day for ``start``, the last for ``end``, which is
+    inclusive); any other digits-only value is rejected with a clear message.
+    Everything else passes through as text, as before.
+
+    Args:
+        value (object): The raw value Fire passed, or ``None``.
+        end (bool): Whether this is the (inclusive) end of the range.
+
+    Returns:
+        str | None: The date text, or ``None`` if no value was given.
+
+    Raises:
+        ValueError: If the value is digits only but not a four-digit year.
+    """
+    if value is None:
+        return None
+    text = str(value)
+    if text.isdigit():
+        if len(text) == _YEAR_LENGTH:
+            return f"{text}-12-31" if end else f"{text}-01-01"
+        name = "end" if end else "start"
+        msg = f"{name} must be YYYY-MM-DD, an ISO datetime or a year, got {text!r}"
+        raise ValueError(msg)
+    return text
 
 
 class _Cli:
@@ -230,8 +266,10 @@ class _Cli:
 
         Args:
             indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
-            start (str | None): Start date, ``YYYY-MM-DD`` or ISO datetime.
-            end (str | None): End date, inclusive.
+            start (str | None): Start date, ``YYYY-MM-DD`` or ISO datetime; a
+                bare year such as ``2024`` means its first day.
+            end (str | None): End date, inclusive; a bare year means its last
+                day.
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
             geo_ids (int | list[int] | None): A geo id or a list of them, e.g.
                 ``8741`` for peninsular Spain.
@@ -243,8 +281,8 @@ class _Cli:
         """
         frame = self._client.indicator(
             indicator_id,
-            start=start,
-            end=end,
+            start=_date_arg(start, end=False),
+            end=_date_arg(end, end=True),
             time_trunc=time_trunc,
             geo_ids=geo_ids,
         )
