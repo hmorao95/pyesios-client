@@ -15,7 +15,9 @@ on-disk JSON cache and a python-fire CLI. It mirrors the conventions of [`eia-ap
 Layout:
 
 - `src/pyesios/`: the package. `client.py` holds `EsiosClient`,
-  `exceptions.py` the error types, `cli.py` the Fire CLI (`_Cli`, `main`);
+  `exceptions.py` the error types, `cli.py` the Fire CLI (`_Cli`, `main`),
+  `_frames.py` private helpers for the tidy/polars outputs, Parquet and the
+  incremental CSV updates;
   `__init__.py` re-exports; `__main__.py` enables `python -m pyesios`.
 - `tests/`: network-mocked pytest suite, plus one test marked `live`.
 - `examples/`: a runnable quickstart script (linted by ruff).

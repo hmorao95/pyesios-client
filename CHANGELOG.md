@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- Opt-in tidy output: `EsiosClient.indicator(..., tidy=True)` returns a long
+  DataFrame with the columns `date`, `indicator_id`, `geo_id`, `geo_name`,
+  `value` and `unit`. Sub-daily dates are UTC (tz-naive); daily and longer
+  periods keep their local calendar start. The default frame is unchanged. CLI
+  flag `--tidy`.
+- Opt-in polars output: `as_polars=True` returns a `polars.DataFrame`; polars is
+  an optional extra (`esios-api[polars]`).
+- `EsiosClient.update_csv` and `EsiosClient.new_observations`: incremental CSV
+  updates that upsert new and revised values (default or tidy shape); CLI
+  command `update-csv`.
+- `EsiosClient.to_parquet` and a `to-parquet` CLI command; `indicator --out`
+  also writes `.parquet`. `pyarrow` is now a runtime dependency.
 - Logging: the library now logs to the `pyesios` logger (silent by default via a
   `NullHandler`). Requests, HTTP status and timing, cache hits and throttle
   sleeps are logged at DEBUG, retries at WARNING, and a summary per fetch and

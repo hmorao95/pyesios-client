@@ -85,6 +85,53 @@ Errors raise `EsiosAuthError` (missing or rejected token), `EsiosHTTPError`
 
 See [`examples/quickstart.py`](examples/quickstart.py) for a runnable script.
 
+### Tidy output
+
+`tidy=True` (opt-in; the default frame is unchanged) returns a long DataFrame
+with exactly the columns `date`, `indicator_id`, `geo_id`, `geo_name`, `value`
+and `unit`, the same shape as the author's other API wrappers, so extracts can
+be stacked:
+
+```python
+tidy = client.indicator(
+    884, start="2024-01-01", end="2024-12-31", time_trunc="month", tidy=True
+)
+```
+
+ESIOS timestamps carry a UTC offset. For sub-daily data (`hour`, ...) `date` is
+the period start converted to **UTC, then tz-naive**. For `day`, `month` and
+`year` it is the local (Spanish) calendar period start, so a month is dated on
+its 1st rather than 23:00 UTC the day before. The dimension columns are strings
+(codes: `"884"`, `"8741"`), `value` is float64 and `unit` is the indicator's
+`magnitud` (e.g. `€/MWh`), `<NA>` when ESIOS gives none.
+
+### Polars
+
+`as_polars=True` returns a `polars.DataFrame` (with `tidy=True` too). polars is
+an optional extra: `pip install "esios-api[polars]"` (or the same extra with
+`uv add`).
+
+### Incremental updates
+
+`update_csv` keeps a CSV current: the first run writes the full extract, later
+runs fetch again and upsert on the row key (every column except `value` and
+`unit`; timestamps compared in UTC). Revised values are overwritten, new rows
+appended and rows outside the fetched range kept. It returns only the new or
+revised rows and leaves the file untouched when nothing changed.
+`new_observations` is the file-free version.
+
+```python
+client.update_csv("pvp.csv", 44, start="2024-01-01", end="2024-12-31")
+client.update_csv("pvp_tidy.csv", 44, start="2024-01-01", end="2024-12-31", tidy=True)
+delta = client.new_observations("pvp.csv", 44, start="2024-06-01", end="2024-12-31")
+```
+
+### Parquet
+
+```python
+client.to_parquet("pvp.parquet", 44, start="2024-01-01", end="2024-12-31", tidy=True)
+```
+
 ### Some indicators
 
 | id | series |
@@ -105,7 +152,9 @@ Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
 |---|---|
 | `indicators [--text]` | list the indicator catalog (id and name) |
 | `search TEXT` | search the catalog by name |
-| `indicator ID [--start] [--end] [--time_trunc] [--geo_ids] [--out]` | fetch a time series |
+| `indicator ID [--start] [--end] [--time_trunc] [--geo_ids] [--out] [--tidy]` | fetch a time series |
+| `to-parquet PATH ID [--start] [--end] [--time_trunc] [--geo_ids] [--tidy]` | write a time series to Parquet |
+| `update-csv PATH ID [--start] [--end] [--time_trunc] [--geo_ids] [--tidy]` | create or incrementally update a CSV |
 | `raw PATH [--params]` | GET any path and print the JSON |
 
 ```bash
@@ -113,11 +162,13 @@ uv run pyesios search restricciones
 uv run pyesios indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
 uv run pyesios indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
 uv run pyesios --cache_dir ~/.cache/esios indicator 9 --start 2024-01-01 --end 2024-01-07
+uv run pyesios indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet
+uv run pyesios update-csv pvp.csv 44 --start 2024-01-01 --end 2024-12-31 --time_trunc day
 ```
 
 A bare `--out` filename is written into the `outputs/` folder (its contents are
 gitignored); pass a path with a directory to write elsewhere. A `.json` suffix
-writes JSON records, anything else CSV. `--geo_ids` takes one id or a list:
+writes JSON records, `.parquet` Parquet, anything else CSV. `--geo_ids` takes one id or a list:
 `--geo_ids '[8741,8742]'`.
 
 `--log-level` and `--log-file` work with any command; see [Logging](#logging).

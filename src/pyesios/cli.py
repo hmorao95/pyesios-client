@@ -260,6 +260,7 @@ class _Cli:
         time_trunc: str = "hour",
         geo_ids: int | list[int] | None = None,
         out: str | None = None,
+        tidy: bool = False,
     ) -> str:
         """
         Fetch one indicator's time series and print it or write it to ``out``.
@@ -274,7 +275,9 @@ class _Cli:
             geo_ids (int | list[int] | None): A geo id or a list of them, e.g.
                 ``8741`` for peninsular Spain.
             out (str | None): Write here instead of printing; a ``.json`` suffix
-                writes JSON records, anything else CSV.
+                writes JSON records, ``.parquet`` Parquet, anything else CSV.
+            tidy (bool): Use the tidy columns ``date``, ``indicator_id``,
+                ``geo_id``, ``geo_name``, ``value`` and ``unit``.
 
         Returns:
             str: The rendered table, or a status line when ``out`` is used.
@@ -285,16 +288,96 @@ class _Cli:
             end=_date_arg(end, end=True),
             time_trunc=time_trunc,
             geo_ids=geo_ids,
+            tidy=tidy,
         )
         if not out:
             return frame.to_string(index=False)
         out = self._resolve_out(out)
-        if out.lower().endswith(".json"):
+        if out.lower().endswith(".parquet"):
+            frame.to_parquet(out, index=False)
+        elif out.lower().endswith(".json"):
             frame.to_json(out, orient="records", date_format="iso", indent=2)
         else:
             frame.to_csv(out, index=False)
         _log.info("Wrote %d rows to %s", len(frame), out)
         return f"Wrote {len(frame):,} rows -> {out}"
+
+    def to_parquet(
+        self,
+        path: str,
+        indicator_id: int,
+        *,
+        start: str | None = None,
+        end: str | None = None,
+        time_trunc: str = "hour",
+        geo_ids: int | list[int] | None = None,
+        tidy: bool = False,
+    ) -> str:
+        """
+        Write one indicator's time series to a Parquet file.
+
+        Args:
+            path (str): Destination ``.parquet`` path; a bare name goes to
+                ``outputs/``.
+            indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
+            start (str | None): Start date, ``YYYY-MM-DD``, ISO datetime or year.
+            end (str | None): End date, inclusive.
+            time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
+            geo_ids (int | list[int] | None): A geo id or a list of them.
+            tidy (bool): Write the tidy columns.
+
+        Returns:
+            str: A status line naming the file written.
+        """
+        target = self._client.to_parquet(
+            self._resolve_out(path),
+            indicator_id,
+            start=_date_arg(start, end=False),
+            end=_date_arg(end, end=True),
+            time_trunc=time_trunc,
+            geo_ids=geo_ids,
+            tidy=tidy,
+        )
+        return f"Wrote {target}"
+
+    def update_csv(
+        self,
+        path: str,
+        indicator_id: int,
+        *,
+        start: str | None = None,
+        end: str | None = None,
+        time_trunc: str = "hour",
+        geo_ids: int | list[int] | None = None,
+        tidy: bool = False,
+    ) -> str:
+        """
+        Create or incrementally update a CSV of one indicator's values.
+
+        Args:
+            path (str): The CSV to create or update; a bare name goes to
+                ``outputs/``.
+            indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
+            start (str | None): Start date, ``YYYY-MM-DD``, ISO datetime or year.
+            end (str | None): End date, inclusive.
+            time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
+            geo_ids (int | list[int] | None): A geo id or a list of them.
+            tidy (bool): Use the tidy columns.
+
+        Returns:
+            str: A status line with the number of new or revised rows.
+        """
+        target = self._resolve_out(path)
+        changed = self._client.update_csv(
+            target,
+            indicator_id,
+            start=_date_arg(start, end=False),
+            end=_date_arg(end, end=True),
+            time_trunc=time_trunc,
+            geo_ids=geo_ids,
+            tidy=tidy,
+        )
+        return f"Wrote {len(changed):,} new/revised rows -> {target}"
 
     def raw(self, path: str, params: dict[str, Any] | None = None) -> str:
         """

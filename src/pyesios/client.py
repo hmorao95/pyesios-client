@@ -22,11 +22,24 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import pandas as pd
 
+from pyesios._frames import as_polars as as_polars_frame
+from pyesios._frames import (
+    finish_tidy,
+    new_rows,
+    period_start,
+    update_csv_file,
+    write_parquet,
+)
 from pyesios.exceptions import EsiosAuthError, EsiosError, EsiosHTTPError
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from datetime import date
+
+    import polars as pl
+
+#: Dimension columns of the tidy shape (see :meth:`EsiosClient.indicator`).
+TIDY_DIMENSIONS = ("indicator_id", "geo_id", "geo_name")
 
 DEFAULT_BASE_URL = "https://api.esios.ree.es"
 _ACCEPT = "application/json; application/vnd.esios-api-v2+json"
@@ -392,6 +405,8 @@ class EsiosClient:
         time_trunc: str | None = "hour",
         geo_ids: int | str | Iterable[int | str] | None = None,
         as_dataframe: Literal[True] = True,
+        tidy: bool = False,
+        as_polars: Literal[False] = False,
         **extra: Any,
     ) -> pd.DataFrame: ...
     @overload
@@ -404,6 +419,8 @@ class EsiosClient:
         time_trunc: str | None = "hour",
         geo_ids: int | str | Iterable[int | str] | None = None,
         as_dataframe: Literal[False],
+        tidy: Literal[False] = False,
+        as_polars: Literal[False] = False,
         **extra: Any,
     ) -> dict[str, Any]: ...
     @overload
@@ -415,9 +432,12 @@ class EsiosClient:
         end: str | date | None = None,
         time_trunc: str | None = "hour",
         geo_ids: int | str | Iterable[int | str] | None = None,
-        as_dataframe: bool,
+        as_dataframe: Literal[True] = True,
+        tidy: bool = False,
+        as_polars: Literal[True],
         **extra: Any,
-    ) -> pd.DataFrame | dict[str, Any]: ...
+    ) -> pl.DataFrame: ...
+    @overload
     def indicator(
         self,
         indicator_id: int | str,
@@ -427,10 +447,34 @@ class EsiosClient:
         time_trunc: str | None = "hour",
         geo_ids: int | str | Iterable[int | str] | None = None,
         as_dataframe: bool = True,
+        tidy: bool = False,
+        as_polars: bool = False,
         **extra: Any,
-    ) -> pd.DataFrame | dict[str, Any]:
+    ) -> pd.DataFrame | dict[str, Any] | pl.DataFrame: ...
+    def indicator(
+        self,
+        indicator_id: int | str,
+        *,
+        start: str | date | None = None,
+        end: str | date | None = None,
+        time_trunc: str | None = "hour",
+        geo_ids: int | str | Iterable[int | str] | None = None,
+        as_dataframe: bool = True,
+        tidy: bool = False,
+        as_polars: bool = False,
+        **extra: Any,
+    ) -> pd.DataFrame | dict[str, Any] | pl.DataFrame:
         """
         Fetch one indicator's time series.
+
+        With ``tidy=True`` the result is a long DataFrame with exactly the
+        columns ``date``, ``indicator_id``, ``geo_id``, ``geo_name``,
+        ``value`` and ``unit`` (the indicator's ``magnitud``, e.g. ``€/MWh``),
+        the shape shared by the other API wrappers. ESIOS timestamps carry a
+        UTC offset: for sub-daily data (``hour``, ...) ``date`` is the period
+        start converted to **UTC, then tz-naive**; for ``day``, ``month`` and
+        ``year`` it is the local (Spanish) calendar period start, so a month
+        is dated on its 1st rather than at 23:00 UTC the day before.
 
         Args:
             indicator_id (int | str): Numeric ESIOS indicator id (e.g. ``884``
@@ -445,14 +489,25 @@ class EsiosClient:
             geo_ids (int | str | Iterable[int | str] | None): An id or iterable
                 of ESIOS geo ids (e.g. ``8741`` for peninsular Spain). Omit for
                 the national series.
-            as_dataframe (bool): Return a tidy :class:`pandas.DataFrame`
-                (default) or the raw ``indicator`` dict.
+            as_dataframe (bool): Return a :class:`pandas.DataFrame` (default)
+                or the raw ``indicator`` dict.
+            tidy (bool): Return the tidy long DataFrame described above.
+            as_polars (bool): Return a polars DataFrame (needs the ``polars``
+                extra); works with ``tidy`` too.
             **extra (Any): Further query parameters passed through to ESIOS.
 
         Returns:
-            pd.DataFrame | dict[str, Any]: The values (``datetime`` parsed to
-            UTC, ``indicator_id`` and ``name`` in ``attrs``), or the raw dict.
+            pd.DataFrame | dict[str, Any] | pl.DataFrame: The values
+            (``datetime`` parsed to UTC, ``indicator_id`` and ``name`` in
+            ``attrs``), the tidy frame, a polars frame, or the raw dict.
+
+        Raises:
+            ValueError: If ``tidy`` or ``as_polars`` is combined with
+                ``as_dataframe=False``.
         """
+        if (tidy or as_polars) and not as_dataframe:
+            msg = "tidy and as_polars need as_dataframe=True"
+            raise ValueError(msg)
         params: dict[str, Any] = {}
         if start is not None:
             params["start_date"] = _fmt(start, end_of_day=False)
@@ -482,6 +537,9 @@ class EsiosClient:
         )
         if not as_dataframe:
             return ind
+        if tidy:
+            tidy_frame = _to_tidy(ind, indicator_id, time_trunc)
+            return as_polars_frame(tidy_frame) if as_polars else tidy_frame
 
         frame = pd.DataFrame(ind.get("values", []))
         if not frame.empty and "datetime" in frame:
@@ -490,4 +548,151 @@ class EsiosClient:
             )
         frame.attrs["indicator_id"] = indicator_id
         frame.attrs["name"] = ind.get("name")
+        return as_polars_frame(frame) if as_polars else frame
+
+    # -- files and incremental updates -------------------------------------
+    def _frame(self, indicator_id: int | str, **kwargs: Any) -> pd.DataFrame:
+        """
+        Fetch an indicator as a pandas DataFrame (default or tidy shape).
+
+        Args:
+            indicator_id (int | str): Numeric ESIOS indicator id.
+            **kwargs (Any): Forwarded to :meth:`indicator` (``start``, ``end``,
+                ``time_trunc``, ``geo_ids``, ``tidy``, extra query parameters).
+
+        Returns:
+            pd.DataFrame: The fetched rows.
+
+        Raises:
+            TypeError: If the keyword arguments ask for a non-pandas result.
+        """
+        frame = self.indicator(indicator_id, **kwargs)
+        if not isinstance(frame, pd.DataFrame):
+            msg = "as_dataframe=False and as_polars=True are not supported here"
+            raise TypeError(msg)
         return frame
+
+    def to_parquet(
+        self, path: str | Path, indicator_id: int | str, **kwargs: Any
+    ) -> Path:
+        """
+        Fetch an indicator and write it to a Parquet file in one step.
+
+        Args:
+            path (str | Path): Destination ``.parquet`` path.
+            indicator_id (int | str): Numeric ESIOS indicator id.
+            **kwargs (Any): Forwarded to :meth:`indicator` (``start``, ``end``,
+                ``time_trunc``, ``geo_ids``, ``tidy``, ...).
+
+        Returns:
+            Path: The path that was written.
+        """
+        return write_parquet(self._frame(indicator_id, **kwargs), path)
+
+    def new_observations(
+        self,
+        existing: pd.DataFrame | str | Path,
+        indicator_id: int | str,
+        *,
+        include_revisions: bool = True,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """
+        Fetch only the values missing from an already-extracted set.
+
+        ``existing`` is a DataFrame or a CSV path in the same shape as the fetch
+        (default or ``tidy=True``). Rows are matched on every column except
+        ``value`` and ``unit`` (timestamps compared in UTC, other keys as
+        text); with ``include_revisions`` rows whose value changed are returned
+        too. This is the file-free building block of :meth:`update_csv`.
+
+        Args:
+            existing (pd.DataFrame | str | Path): The prior extract or a CSV
+                path; a missing file counts as empty.
+            indicator_id (int | str): Numeric ESIOS indicator id.
+            include_revisions (bool): Also return values that have changed.
+            **kwargs (Any): Forwarded to :meth:`indicator`.
+
+        Returns:
+            pd.DataFrame: The new (and revised) rows; empty when up to date.
+        """
+        fresh = self._frame(indicator_id, **kwargs)
+        return new_rows(existing, fresh, include_revisions=include_revisions)
+
+    def update_csv(
+        self, path: str | Path, indicator_id: int | str, **kwargs: Any
+    ) -> pd.DataFrame:
+        """
+        Incrementally update a CSV of indicator values.
+
+        The first run writes the full extract. Later runs read the file, fetch
+        again, upsert on the row key (every column but ``value``/``unit``),
+        overwrite revised values, append new rows and keep stored rows outside
+        the fetched range. If nothing changed the file is left untouched.
+
+        Args:
+            path (str | Path): The CSV to create or update in place.
+            indicator_id (int | str): Numeric ESIOS indicator id.
+            **kwargs (Any): Forwarded to :meth:`indicator` (``start``, ``end``,
+                ``time_trunc``, ``geo_ids``, ``tidy``, ...).
+
+        Returns:
+            pd.DataFrame: The new and revised rows (all rows on the first run);
+            empty when the file was already up to date.
+        """
+        return update_csv_file(path, self._frame(indicator_id, **kwargs))
+
+
+def _unit(ind: dict[str, Any]) -> str | None:
+    """
+    Return an indicator's unit (the name of its first ``magnitud``).
+
+    Args:
+        ind (dict[str, Any]): The raw ``indicator`` object.
+
+    Returns:
+        str | None: The unit, e.g. ``"€/MWh"``, or ``None`` if not given.
+    """
+    magnitudes = ind.get("magnitud") or []
+    if magnitudes and isinstance(magnitudes[0], dict):
+        name = magnitudes[0].get("name")
+        return str(name) if name else None
+    return None
+
+
+def _to_tidy(
+    ind: dict[str, Any], indicator_id: int | str, time_trunc: str | None
+) -> pd.DataFrame:
+    """
+    Reshape a raw indicator into the tidy long format.
+
+    Args:
+        ind (dict[str, Any]): The raw ``indicator`` object.
+        indicator_id (int | str): The requested indicator id.
+        time_trunc (str | None): The requested granularity (sets how ``date``
+            is derived, see :func:`pyesios._frames.period_start`).
+
+    Returns:
+        pd.DataFrame: ``date``, ``indicator_id``, ``geo_id``, ``geo_name``,
+        ``value`` and ``unit``.
+    """
+    values = pd.DataFrame(ind.get("values", []))
+
+    def column(name: str) -> pd.Series:
+        """Return a value column, or an all-missing one if absent."""
+        if name in values.columns:
+            return values[name]
+        return pd.Series([None] * len(values), index=values.index, dtype=object)
+
+    frame = pd.DataFrame(
+        {
+            "date": period_start(column("datetime"), time_trunc),
+            "indicator_id": str(indicator_id),
+            "geo_id": column("geo_id"),
+            "geo_name": column("geo_name"),
+            "value": column("value"),
+            "unit": _unit(ind),
+        },
+        index=values.index,
+    )
+    return finish_tidy(frame, TIDY_DIMENSIONS)
