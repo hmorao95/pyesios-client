@@ -54,7 +54,11 @@ uv run interrogate -c pyproject.toml src tests         # docstring coverage >= 9
 uv run mypy                                             # strict
 uv run ty check
 uv run pytest                                           # also checks pyproject == CITATION
+uv sync --group docs && uv run sphinx-build -W --keep-going -b html docs docs/_build/html  # docs build
 ```
+
+The docs build (warnings are errors) runs in `.github/workflows/docs.yml`; the
+site is built and uploaded as an artifact, not deployed.
 
 `uv run pytest -m live` runs one smoke test against the real API (it needs
 `ESIOS_TOKEN`); CI does not.

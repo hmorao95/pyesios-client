@@ -1,6 +1,7 @@
 # esios-api
 
 [![CI](https://github.com/hmorao95/esios-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/esios-api/actions/workflows/ci.yml)
+[![Docs](https://github.com/hmorao95/esios-api/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/esios-api/actions/workflows/docs.yml)
 [![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -215,6 +216,22 @@ uv run pyesios --log-file esios.log indicator 44 --start 2024-01-01 --end 2024-0
 CLI quiet) or `error`. When a command fails, the short error is printed as before
 and the full traceback goes to the log (visible with `--log-level debug`, always
 kept in `--log-file`).
+
+## Documentation
+
+A Sphinx documentation site lives under `docs/`: installation, a usage guide,
+the API reference generated from the docstrings, a glossary and the changelog.
+CI builds it on every push and pull request
+([Docs workflow](https://github.com/hmorao95/esios-api/actions/workflows/docs.yml),
+warnings are errors) and uploads the HTML as the `docs-html` artifact; it is not
+published online. To build it locally:
+
+```bash
+uv sync --group docs
+uv run sphinx-build -W --keep-going -b html docs docs/_build/html
+```
+
+then open `docs/_build/html/index.html`.
 
 ## Development
 

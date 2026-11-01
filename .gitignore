@@ -35,3 +35,6 @@ outputs/*
 *.token
 .esios_token
 esios_token*
+
+# Sphinx docs build output
+docs/_build/

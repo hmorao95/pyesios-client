@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- Documentation site (Sphinx + PyData theme + MyST) under `docs/`: installation,
+  usage guide, API reference from the docstrings, glossary and the changelog.
+  `.github/workflows/docs.yml` builds it on pushes to `main`, pull requests and
+  manual runs with warnings as errors and uploads the HTML as the `docs-html`
+  artifact; it is not deployed. A `docs` dependency group provides Sphinx, the
+  theme and MyST.
 - Opt-in tidy output: `EsiosClient.indicator(..., tidy=True)` returns a long
   DataFrame with the columns `date`, `indicator_id`, `geo_id`, `geo_name`,
   `value` and `unit`. Sub-daily dates are UTC (tz-naive); daily and longer
