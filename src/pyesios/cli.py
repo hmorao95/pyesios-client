@@ -268,9 +268,10 @@ class _Cli:
         Args:
             indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
             start (str | None): Start date, ``YYYY-MM-DD`` or ISO datetime; a
-                bare year such as ``2024`` means its first day.
-            end (str | None): End date, inclusive; a bare year means its last
-                day.
+                bare year, quarter or month (``2024``, ``2024-Q2``,
+                ``2024-06``) means its first day.
+            end (str | None): End date, inclusive; a bare year, quarter or
+                month means its last day.
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
             geo_ids (int | list[int] | None): A geo id or a list of them, e.g.
                 ``8741`` for peninsular Spain.
@@ -320,8 +321,10 @@ class _Cli:
             path (str): Destination ``.parquet`` path; a bare name goes to
                 ``outputs/``.
             indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
-            start (str | None): Start date, ``YYYY-MM-DD``, ISO datetime or year.
-            end (str | None): End date, inclusive.
+            start (str | None): Start date, ``YYYY-MM-DD``, ISO datetime, year,
+                quarter or month.
+            end (str | None): End date, inclusive (a year, quarter or month
+                covers the whole period).
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
             geo_ids (int | list[int] | None): A geo id or a list of them.
             tidy (bool): Write the tidy columns.
@@ -358,8 +361,10 @@ class _Cli:
             path (str): The CSV to create or update; a bare name goes to
                 ``outputs/``.
             indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
-            start (str | None): Start date, ``YYYY-MM-DD``, ISO datetime or year.
-            end (str | None): End date, inclusive.
+            start (str | None): Start date, ``YYYY-MM-DD``, ISO datetime, year,
+                quarter or month.
+            end (str | None): End date, inclusive (a year, quarter or month
+                covers the whole period).
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
             geo_ids (int | list[int] | None): A geo id or a list of them.
             tidy (bool): Use the tidy columns.

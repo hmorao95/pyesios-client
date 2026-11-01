@@ -1,23 +1,23 @@
 """
 Unit tests for :mod:`pyesios`.
 
-The tests never touch the network: ``urllib.request.urlopen`` is replaced by a
-fake that returns canned JSON or raises the errors ESIOS would. One smoke test
-against the real API is marked ``live`` and deselected by default.
+The tests never touch the network: the ``responses`` library intercepts every
+``requests`` call (an autouse fixture, so an unexpected request fails instead of
+leaving the machine), and a fake API answers with canned JSON or the errors
+ESIOS would. One smoke test against the real API is marked ``live`` and
+deselected by default.
 """
 
 from __future__ import annotations
 
-import io
 import json
 import logging
 import os
+import re
 import runpy
 import sys
-import urllib.error
 import urllib.parse
-import urllib.request
-from email.message import Message
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -25,6 +25,8 @@ import colorlog
 import fire
 import pandas as pd
 import pytest
+import requests
+import responses
 
 import pyesios
 from pyesios import EsiosAuthError, EsiosClient, EsiosError, EsiosHTTPError
@@ -52,38 +54,67 @@ CATALOG_PAYLOAD: dict[str, Any] = {
 
 
 # --------------------------------------------------------------------------- #
-# A fake urlopen
+# A fake ESIOS behind ``responses``
 # --------------------------------------------------------------------------- #
 
 
-class FakeUrlopen:
-    """
-    Stand-in for ``urllib.request.urlopen`` that records each request.
+@dataclass(frozen=True)
+class _Status:
+    """An HTTP error answer: a status code and an (optional) body."""
 
-    Each call pops the next item from ``responses``: a dict is returned as a JSON
-    body, an exception is raised.
+    code: int
+    body: str = ""
+
+
+Item = dict[str, Any] | _Status | Exception
+
+
+class FakeApi:
+    """
+    A ``responses`` callback standing in for ESIOS that records each request.
+
+    Each call pops the next queued item (the last one repeats): a dict is
+    answered as a 200 JSON body, a :class:`_Status` as that HTTP error, and an
+    exception (e.g. ``requests.ConnectionError``) is raised from the transport.
     """
 
-    def __init__(self, *responses: dict[str, Any] | Exception) -> None:
-        """Queue the responses to hand out, in order."""
-        self.responses = list(responses)
-        self.requests: list[urllib.request.Request] = []
+    def __init__(self, *items: Item) -> None:
+        """Queue the answers to hand out, in order."""
+        self.items = list(items)
+        self.requests: list[requests.PreparedRequest] = []
+        self.urls: list[str] = []
 
     def __call__(
-        self, req: urllib.request.Request, timeout: float | None = None
-    ) -> io.BytesIO:
-        """Record the request and return or raise the next response."""
-        self.requests.append(req)
-        item = self.responses.pop(0) if len(self.responses) > 1 else self.responses[0]
+        self, request: requests.PreparedRequest
+    ) -> tuple[int, dict[str, str], str]:
+        """Record the request and return or raise the next answer."""
+        self.requests.append(request)
+        self.urls.append(str(request.url))
+        item = self.items.pop(0) if len(self.items) > 1 else self.items[0]
         if isinstance(item, Exception):
             raise item
-        # io.BytesIO is already a context manager, as urlopen's response is.
-        return io.BytesIO(json.dumps(item).encode("utf-8"))
+        if isinstance(item, _Status):
+            return item.code, {}, item.body
+        return 200, {"Content-Type": "application/json"}, json.dumps(item)
+
+    def timeout(self, index: int = 0) -> object:
+        """Return the ``timeout`` that request ``index`` was sent with."""
+        # responses stores the keyword arguments of each send on the request.
+        return vars(self.requests[index])["req_kwargs"]["timeout"]
 
 
-def _http_error(code: int) -> urllib.error.HTTPError:
-    """Build an HTTPError with the given status code."""
-    return urllib.error.HTTPError("https://x", code, "err", Message(), None)
+@pytest.fixture(autouse=True)
+def _offline() -> Iterator[None]:
+    """Route every ``requests`` call to ``responses``; unmatched ones fail."""
+    responses.start()
+    yield
+    responses.stop()
+    responses.reset()
+
+
+def _http_error(code: int) -> _Status:
+    """Build an HTTP error answer with the given status code."""
+    return _Status(code)
 
 
 @pytest.fixture
@@ -94,12 +125,11 @@ def no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     return slept
 
 
-def _install(
-    monkeypatch: pytest.MonkeyPatch, *responses: dict[str, Any] | Exception
-) -> FakeUrlopen:
-    """Install a fake urlopen and return it."""
-    fake = FakeUrlopen(*responses)
-    monkeypatch.setattr("urllib.request.urlopen", fake)
+def _install(*items: Item) -> FakeApi:
+    """Serve ``items`` for every GET (replacing any earlier fake) and return it."""
+    fake = FakeApi(*items)
+    responses.reset()
+    responses.add_callback(responses.GET, re.compile(r"https?://.*"), callback=fake)
     return fake
 
 
@@ -129,45 +159,45 @@ def test_rejects_non_http_base_url() -> None:
 
 def test_indicator_parses_dataframe(monkeypatch: pytest.MonkeyPatch) -> None:
     """A time series comes back as a tidy frame with parsed datetimes."""
-    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    fake = _install(INDICATOR_PAYLOAD)
     client = EsiosClient(token="dummy", throttle=0)
     df = client.indicator(44, start="2024-01-01", end="2024-01-01", time_trunc="hour")
     assert list(df["value"]) == [1.5, 2.5]
     assert str(df["datetime"].dtype).startswith("datetime64")
     assert df.attrs["indicator_id"] == 44
     assert df.attrs["name"] == "Combined cycle PVP"
-    url = fake.requests[0].full_url
+    url = fake.urls[0]
     assert "start_date=2024-01-01T00%3A00%3A00" in url
     assert "end_date=2024-01-01T23%3A59%3A59" in url
-    assert fake.requests[0].get_header("X-api-key") == "dummy"
+    assert fake.requests[0].headers["x-api-key"] == "dummy"
 
 
 def test_indicator_geo_ids_and_raw_dict(monkeypatch: pytest.MonkeyPatch) -> None:
     """geo_ids lists repeat in the query; as_dataframe=False returns the dict."""
-    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    fake = _install(INDICATOR_PAYLOAD)
     client = EsiosClient(token="dummy", throttle=0)
     ind = client.indicator(44, geo_ids=[8741, 8742], as_dataframe=False, locale="en")
     assert ind["name"] == "Combined cycle PVP"
-    url = fake.requests[0].full_url
+    url = fake.urls[0]
     assert "geo_ids%5B%5D=8741&geo_ids%5B%5D=8742" in url
     assert "locale=en" in url
     client.indicator(44, geo_ids=8741, time_trunc=None)
-    assert "time_trunc" not in fake.requests[1].full_url
+    assert "time_trunc" not in fake.urls[1]
 
 
 def test_search_returns_catalog(monkeypatch: pytest.MonkeyPatch) -> None:
     """search() filters the catalog and returns a frame or the raw rows."""
-    fake = _install(monkeypatch, CATALOG_PAYLOAD)
+    fake = _install(CATALOG_PAYLOAD)
     client = EsiosClient(token="dummy", throttle=0)
     df = client.search("restricciones")
     assert int(df.iloc[0]["id"]) == 884
-    assert "text=restricciones" in fake.requests[0].full_url
+    assert "text=restricciones" in fake.urls[0]
     assert client.search("x", as_dataframe=False)[0]["id"] == 884
 
 
 def test_cache_round_trip(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A cached response is read from disk instead of the network."""
-    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    fake = _install(INDICATOR_PAYLOAD)
     client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
     first = client.indicator(44, start="2024-01-01", end="2024-01-31")
     second = client.indicator(44, start="2024-01-01", end="2024-01-31")
@@ -201,7 +231,7 @@ def test_cache_misses_when_any_param_differs(
     second: dict[str, Any],
 ) -> None:
     """Requests differing only in geo_ids or another parameter do not collide."""
-    fake = _install(monkeypatch, _named("first"), _named("second"))
+    fake = _install(_named("first"), _named("second"))
     client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
     base: dict[str, Any] = {"start": "2024-01-01", "end": "2024-01-31"}
     one = client.indicator(44, as_dataframe=False, **{**base, **first})
@@ -215,7 +245,7 @@ def test_cache_key_ignores_param_and_list_order(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Equivalent requests share an entry whatever the param or list order."""
-    fake = _install(monkeypatch, _named("first"), _named("second"))
+    fake = _install(_named("first"), _named("second"))
     client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
     one = client.indicator(
         44, geo_ids=[8741, 8742], locale="en", tz="UTC", as_dataframe=False
@@ -239,7 +269,7 @@ def test_cache_key_never_contains_the_token(
 ) -> None:
     """Neither the cache filename nor its content includes the token."""
     token = "s3cr3t-token-value-that-must-not-leak"
-    _install(monkeypatch, INDICATOR_PAYLOAD)
+    _install(INDICATOR_PAYLOAD)
     client = EsiosClient(token=token, throttle=0, cache_dir=tmp_path)
     client.indicator(44, start="2024-01-01", geo_ids=8741, locale="en")
     [cached] = tmp_path.glob("*.json")
@@ -257,7 +287,7 @@ def test_old_cache_entries_are_not_served(
     """A file under the pre-fix key scheme is ignored, not returned."""
     stale = tmp_path / "ind_44_2024-01-01_2024-01-31_hour.json"
     stale.write_text(json.dumps(_named("stale")), encoding="utf-8")
-    fake = _install(monkeypatch, _named("fresh"))
+    fake = _install(_named("fresh"))
     client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
     ind = client.indicator(44, start="2024-01-01", end="2024-01-31", as_dataframe=False)
     assert ind["name"] == "fresh"
@@ -268,9 +298,7 @@ def test_retries_then_succeeds(
     monkeypatch: pytest.MonkeyPatch, no_sleep: list[float]
 ) -> None:
     """429s and network errors are retried with backoff; success throttles."""
-    _install(
-        monkeypatch, _http_error(429), urllib.error.URLError("down"), CATALOG_PAYLOAD
-    )
+    _install(_http_error(429), requests.ConnectionError("down"), CATALOG_PAYLOAD)
     client = EsiosClient(token="dummy", throttle=0.1, retry_backoff=2.0)
     assert client.indicators(as_dataframe=False)[0]["id"] == 884
     assert no_sleep == [1.0, 2.0, 0.1]
@@ -282,7 +310,7 @@ def test_retries_then_succeeds(
         (_http_error(401), EsiosAuthError),
         (_http_error(404), EsiosHTTPError),
         (_http_error(503), EsiosHTTPError),
-        (urllib.error.URLError("down"), EsiosError),
+        (requests.ConnectionError("down"), EsiosError),
     ],
 )
 def test_errors_are_mapped(
@@ -292,14 +320,14 @@ def test_errors_are_mapped(
     expected: type[Exception],
 ) -> None:
     """HTTP and network errors surface as pyesios exceptions after retries."""
-    _install(monkeypatch, error)
+    _install(error)
     with pytest.raises(expected):
         EsiosClient(token="dummy", max_retries=1).indicators()
 
 
 def test_no_attempts_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     """A negative retry count means no attempt at all, which is an error."""
-    _install(monkeypatch, CATALOG_PAYLOAD)
+    _install(CATALOG_PAYLOAD)
     with pytest.raises(EsiosError, match="after retries"):
         EsiosClient(token="dummy", max_retries=-1).indicators()
 
@@ -309,7 +337,127 @@ def test_fmt() -> None:
     assert esios_client._fmt("2024-01-01", end_of_day=False) == "2024-01-01T00:00:00"
     assert esios_client._fmt("2024-01-01", end_of_day=True) == "2024-01-01T23:59:59"
     assert esios_client._fmt("2024-01-01T05:00", end_of_day=True) == "2024-01-01T05:00"
-    assert esios_client._fmt("2024-01", end_of_day=True) == "2024-01"
+    assert esios_client._fmt("2024-1", end_of_day=True) == "2024-1"
+
+
+@pytest.mark.parametrize(
+    ("value", "start", "end"),
+    [
+        ("2005", "2005-01-01T00:00:00", "2005-12-31T23:59:59"),
+        ("2005-06", "2005-06-01T00:00:00", "2005-06-30T23:59:59"),
+        ("2024-02", "2024-02-01T00:00:00", "2024-02-29T23:59:59"),
+        ("2005-Q2", "2005-04-01T00:00:00", "2005-06-30T23:59:59"),
+        ("2005q4", "2005-10-01T00:00:00", "2005-12-31T23:59:59"),
+        ("2005-06-15", "2005-06-15T00:00:00", "2005-06-15T23:59:59"),
+        ("2005-06-15T06:00", "2005-06-15T06:00", "2005-06-15T06:00"),
+        ("2005-13", "2005-13", "2005-13"),
+    ],
+)
+def test_fmt_bounds_are_inclusive_periods(value: str, start: str, end: str) -> None:
+    """A year, quarter or month end covers the whole period; timestamps don't move."""
+    assert esios_client._fmt(value, end_of_day=False) == start
+    assert esios_client._fmt(value, end_of_day=True) == end
+
+
+def test_indicator_month_end_covers_the_month() -> None:
+    """The library path (not only the CLI) sends a month end as its last instant."""
+    fake = _install(INDICATOR_PAYLOAD)
+    EsiosClient(token="dummy", throttle=0).indicator(44, start="2005-06", end="2005-06")
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(fake.urls[0]).query)
+    assert query["start_date"] == ["2005-06-01T00:00:00"]
+    assert query["end_date"] == ["2005-06-30T23:59:59"]
+
+
+# --------------------------------------------------------------------------- #
+# Transport: requests sessions, headers, timeouts, retries
+# --------------------------------------------------------------------------- #
+
+
+def test_default_session_sends_package_user_agent() -> None:
+    """A session the client creates carries the package User-Agent."""
+    fake = _install(CATALOG_PAYLOAD)
+    client = EsiosClient(token="dummy", throttle=0)
+    assert isinstance(client.session, requests.Session)
+    client.indicators()
+    assert fake.requests[0].headers["User-Agent"] == esios_client._USER_AGENT
+    assert fake.requests[0].headers["Accept"] == esios_client._ACCEPT
+
+
+def test_caller_session_is_used_as_passed() -> None:
+    """A supplied session sends the request and keeps its own headers."""
+    fake = _install(CATALOG_PAYLOAD)
+    session = requests.Session()
+    session.headers["User-Agent"] = "my-app/1.0"
+    session.headers["X-Extra"] = "kept"
+    client = EsiosClient(token="dummy", throttle=0, session=session)
+    assert client.session is session
+    client.indicators()
+    sent = fake.requests[0].headers
+    assert sent["User-Agent"] == "my-app/1.0"
+    assert sent["X-Extra"] == "kept"
+    assert sent["x-api-key"] == "dummy"
+    assert dict(session.headers) == {
+        **dict(requests.Session().headers),
+        "User-Agent": "my-app/1.0",
+        "X-Extra": "kept",
+    }
+
+
+def test_timeout_is_passed_to_requests() -> None:
+    """Every request is sent with the client's timeout."""
+    fake = _install(CATALOG_PAYLOAD)
+    EsiosClient(token="dummy", throttle=0, timeout=12).indicators()
+    assert fake.timeout() == 12
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        requests.ConnectionError("refused"),
+        requests.Timeout("read timed out"),
+        requests.exceptions.ChunkedEncodingError("cut short"),
+    ],
+    ids=["connection", "timeout", "chunked"],
+)
+def test_requests_network_errors_are_retried(
+    no_sleep: list[float], caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Each transient ``requests`` error is retried with a WARNING, then succeeds."""
+    fake = _install(error, CATALOG_PAYLOAD)
+    with caplog.at_level(logging.WARNING, logger="pyesios"):
+        rows = EsiosClient(token="dummy", throttle=0).indicators(as_dataframe=False)
+    assert rows[0]["id"] == 884
+    assert len(fake.requests) == 2
+    assert no_sleep == [1.0]
+    assert f"Network error: {error}; retrying in 1.0s (attempt 2 of 4)" in caplog.text
+
+
+def test_network_error_after_retries_is_esios_error(no_sleep: list[float]) -> None:
+    """A persistent network error ends in EsiosError naming the cause."""
+    _install(requests.Timeout("read timed out"))
+    with pytest.raises(EsiosError, match="ESIOS request failed: read timed out"):
+        EsiosClient(token="dummy", max_retries=2).indicators()
+    assert no_sleep == [1.0, 2.0]
+
+
+def test_other_request_errors_are_not_retried(no_sleep: list[float]) -> None:
+    """A non-transient ``requests`` error fails at once as EsiosError."""
+    fake = _install(requests.exceptions.InvalidURL("bad url"))
+    with pytest.raises(EsiosError, match="ESIOS request failed: bad url") as info:
+        EsiosClient(token="dummy").indicators()
+    assert type(info.value) is EsiosError
+    assert len(fake.requests) == 1
+    assert no_sleep == []
+
+
+def test_http_error_message_names_the_url(no_sleep: list[float]) -> None:
+    """A final HTTP error keeps the old message: status and the request URL."""
+    _install(_Status(404, "not found"))
+    with pytest.raises(EsiosHTTPError) as info:
+        EsiosClient(token="dummy").search("pvp")
+    assert str(info.value) == (
+        "ESIOS returned HTTP 404 for https://api.esios.ree.es/indicators?text=pvp"
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -328,12 +476,12 @@ def cli(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> esios_cli._Cli:
 
 def test_cli_catalog(cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch) -> None:
     """Catalog commands render id and name."""
-    _install(monkeypatch, CATALOG_PAYLOAD)
+    _install(CATALOG_PAYLOAD)
     for command in (["indicators"], ["search", "restricciones"]):
         text = fire.Fire(cli, command=command)
         assert "884" in text
         assert "short_name" not in text
-    _install(monkeypatch, {"indicators": [{"other": 1}]})
+    _install({"indicators": [{"other": 1}]})
     assert "other" in fire.Fire(cli, command=["indicators"])
 
 
@@ -341,7 +489,7 @@ def test_cli_indicator_and_raw(
     cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The indicator command prints or writes CSV/JSON; raw prints JSON."""
-    _install(monkeypatch, INDICATOR_PAYLOAD)
+    _install(INDICATOR_PAYLOAD)
     assert "1.5" in fire.Fire(cli, command=["indicator", "44", "--start", "2024-01-01"])
     assert (
         fire.Fire(cli, command=["indicator", "44", "--out", "a.csv"])
@@ -364,13 +512,29 @@ def test_cli_indicator_bare_year(
     cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Fire turns ``--start 2023`` into an int; it is read as the whole year."""
-    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    fake = _install(INDICATOR_PAYLOAD)
     fire.Fire(cli, command=["indicator", "44", "--start", "2023", "--end", "2023"])
-    query = urllib.parse.parse_qs(
-        urllib.parse.urlsplit(fake.requests[-1].full_url).query
-    )
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(fake.urls[-1]).query)
     assert query["start_date"] == ["2023-01-01T00:00:00"]
     assert query["end_date"] == ["2023-12-31T23:59:59"]
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "first", "last"),
+    [
+        ("2023-06", "2023-06", "2023-06-01T00:00:00", "2023-06-30T23:59:59"),
+        ("2023-Q1", "2023-Q2", "2023-01-01T00:00:00", "2023-06-30T23:59:59"),
+    ],
+)
+def test_cli_indicator_month_and_quarter(
+    cli: esios_cli._Cli, start: str, end: str, first: str, last: str
+) -> None:
+    """``--end 2023-06`` runs through June 30; a quarter end through its last day."""
+    fake = _install(INDICATOR_PAYLOAD)
+    fire.Fire(cli, command=["indicator", "44", "--start", start, "--end", end])
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(fake.urls[-1]).query)
+    assert query["start_date"] == [first]
+    assert query["end_date"] == [last]
 
 
 @pytest.mark.parametrize("value", ["20240101", "202401"])
@@ -378,7 +542,7 @@ def test_cli_indicator_rejects_other_digit_dates(
     cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
     """Digits-only dates other than a year fail before any request is sent."""
-    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    fake = _install(INDICATOR_PAYLOAD)
     with pytest.raises(ValueError, match="start must be YYYY-MM-DD"):
         fire.Fire(cli, command=["indicator", "44", "--start", value])
     assert fake.requests == []
@@ -392,7 +556,7 @@ def test_main_reports_bad_date_briefly(
     """``main`` turns a digits-only non-year date into a one-line error."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ESIOS_TOKEN", "dummy")
-    fake = _install(monkeypatch, INDICATOR_PAYLOAD)
+    fake = _install(INDICATOR_PAYLOAD)
     monkeypatch.setattr(
         sys, "argv", ["pyesios", "indicator", "44", "--end", "20240131"]
     )
@@ -459,7 +623,7 @@ def test_request_logs_without_the_token(
 ) -> None:
     """Request, status, throttle and summary lines are logged; the token never is."""
     canary = "canary-esios-0123456789abcdef"
-    _install(monkeypatch, INDICATOR_PAYLOAD)
+    _install(INDICATOR_PAYLOAD)
     client = EsiosClient(token=canary, throttle=0.4)
     with caplog.at_level(logging.DEBUG, logger="pyesios"):
         client.indicator(44, start="2024-01-01", end="2024-01-01")
@@ -474,7 +638,7 @@ def test_catalog_summary_is_logged(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A catalog listing reports its size at INFO."""
-    _install(monkeypatch, CATALOG_PAYLOAD)
+    _install(CATALOG_PAYLOAD)
     with caplog.at_level(logging.INFO, logger="pyesios"):
         EsiosClient(token="dummy", throttle=0).search("restricciones")
     assert "Fetched 1 indicators from the catalog" in caplog.text
@@ -484,7 +648,7 @@ def test_cache_hit_is_logged(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """A response served from the disk cache says so at DEBUG."""
-    _install(monkeypatch, INDICATOR_PAYLOAD)
+    _install(INDICATOR_PAYLOAD)
     client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
     client.indicator(44, start="2024-01-01", end="2024-01-31")
     with caplog.at_level(logging.DEBUG, logger="pyesios"):
@@ -499,9 +663,7 @@ def test_retries_are_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Each retry is a WARNING naming the reason and the delay."""
-    _install(
-        monkeypatch, _http_error(429), urllib.error.URLError("down"), CATALOG_PAYLOAD
-    )
+    _install(_http_error(429), requests.ConnectionError("down"), CATALOG_PAYLOAD)
     with caplog.at_level(logging.WARNING, logger="pyesios"):
         EsiosClient(token="dummy", throttle=0).indicators()
     assert "HTTP 429; retrying in 1.0s (attempt 2 of 4)" in caplog.text
@@ -521,6 +683,31 @@ def test_registered_token_is_redacted(
     assert "header x-api-key: ***" in caplog.text
 
 
+@pytest.mark.parametrize(
+    "logger_name", ["urllib3.connectionpool", "urllib3.util.retry"]
+)
+def test_urllib3_debug_records_are_redacted(
+    logger_name: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A urllib3 DEBUG record, in urllib3's own format, has the token masked."""
+    canary = "canary-esios-urllib3-0123456789"
+    EsiosClient(token=canary)
+    with caplog.at_level(logging.DEBUG, logger=logger_name):
+        logging.getLogger(logger_name).debug(
+            '%s://%s:%s "%s %s %s" %s %s',
+            "https",
+            "api.esios.ree.es",
+            443,
+            "GET",
+            f"/indicators?token={canary}",
+            "HTTP/1.1",
+            200,
+            None,
+        )
+    assert canary not in caplog.text
+    assert '"GET /indicators?token=*** HTTP/1.1" 200' in caplog.text
+
+
 def test_short_tokens_are_not_registered() -> None:
     """A tiny token is not masked as plain text, which would mangle other words."""
     EsiosClient(token="k")
@@ -533,7 +720,7 @@ def test_cli_write_is_logged(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Writing an extract is reported at INFO."""
-    _install(monkeypatch, INDICATOR_PAYLOAD)
+    _install(INDICATOR_PAYLOAD)
     with caplog.at_level(logging.INFO, logger="pyesios"):
         fire.Fire(cli, command=["indicator", "44", "--out", "a.csv"])
     assert f"Wrote 2 rows to {Path('outputs') / 'a.csv'}" in caplog.text
@@ -590,7 +777,7 @@ def test_cli_log_level_flag(
 ) -> None:
     """--log-level works before or after the subcommand."""
     monkeypatch.setenv("ESIOS_TOKEN", "dummy")
-    _install(monkeypatch, CATALOG_PAYLOAD)
+    _install(CATALOG_PAYLOAD)
     out = fire.Fire(esios_cli._Cli, command=command)
     assert "884" in out
     assert logging.getLogger("pyesios").level == logging.INFO
@@ -716,7 +903,7 @@ def test_indicator_default_output_unchanged(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
     """Without the switches the raw value columns come back as before."""
-    _install(monkeypatch, INDICATOR_PAYLOAD)
+    _install(INDICATOR_PAYLOAD)
     frame = esios.indicator(44)
     assert list(frame.columns) == ["datetime", "value", "geo_id"]
 
@@ -725,7 +912,7 @@ def test_indicator_tidy_hourly_is_utc(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
     """Hourly tidy dates are UTC and tz-naive; rows sort by dimensions, date."""
-    _install(monkeypatch, _payload(1.0, 2.0))
+    _install(_payload(1.0, 2.0))
     frame = esios.indicator(44, tidy=True)
     assert list(frame.columns) == [
         "date",
@@ -758,7 +945,7 @@ def test_indicator_tidy_daily_keeps_local_calendar_date(
             ]
         }
     }
-    _install(monkeypatch, payload)
+    _install(payload)
     frame = esios.indicator(884, time_trunc="month", tidy=True)
     assert list(frame["date"]) == [
         pd.Timestamp("2024-06-01"),
@@ -773,7 +960,7 @@ def test_indicator_tidy_empty(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
     """An indicator without values gives an empty frame with the tidy columns."""
-    _install(monkeypatch, {"indicator": {"values": []}})
+    _install({"indicator": {"values": []}})
     frame = esios.indicator(1, tidy=True)
     assert frame.empty
     assert frame.columns[0] == "date"
@@ -798,7 +985,7 @@ def test_indicator_as_polars(
 ) -> None:
     """as_polars returns polars frames in both shapes."""
     pl = pytest.importorskip("polars")
-    _install(monkeypatch, _payload(1.0))
+    _install(_payload(1.0))
     default = esios.indicator(44, as_polars=True)
     assert isinstance(default, pl.DataFrame)
     assert "datetime" in default.columns
@@ -817,7 +1004,7 @@ def test_indicator_as_polars_missing(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
     """Without polars, the ImportError names the extra to install."""
-    _install(monkeypatch, _payload(1.0))
+    _install(_payload(1.0))
     monkeypatch.setitem(sys.modules, "polars", None)
     with pytest.raises(ImportError, match=r'pip install "esios-api\[polars\]"'):
         esios.indicator(44, as_polars=True)
@@ -828,7 +1015,7 @@ def test_to_parquet_round_trip(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path, *, tidy: bool
 ) -> None:
     """The Parquet file reads back equal to the fetched frame."""
-    _install(monkeypatch, _payload(1.0, 2.0))
+    _install(_payload(1.0, 2.0))
     path = esios.to_parquet(tmp_path / "x.parquet", 44, tidy=tidy)
     expected = esios._frame(44, tidy=tidy)
     pd.testing.assert_frame_equal(pd.read_parquet(path), expected)
@@ -838,7 +1025,7 @@ def test_frame_rejects_non_pandas(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
     """The file methods need a pandas frame."""
-    _install(monkeypatch, _payload(1.0))
+    _install(_payload(1.0))
     with pytest.raises(TypeError, match="not supported"):
         esios.to_parquet("never.parquet", 44, as_polars=True)
 
@@ -855,7 +1042,7 @@ def test_update_csv_cycle(
     """First run, idempotent rerun, a revision plus a new hour, kept history."""
     caplog.set_level(logging.INFO, logger="pyesios")
     path = tmp_path / "ind.csv"
-    _install(monkeypatch, _payload(1.0, 2.0))
+    _install(_payload(1.0, 2.0))
     assert len(esios.update_csv(path, 44, tidy=tidy)) == 4
     assert f"Created {path} with 4 rows" in caplog.text
 
@@ -864,7 +1051,7 @@ def test_update_csv_cycle(
     assert path.read_bytes() == before
     assert "is already up to date" in caplog.text
 
-    _install(monkeypatch, _payload(1.0, 2.5, 3.0))
+    _install(_payload(1.0, 2.5, 3.0))
     changed = esios.update_csv(path, 44, tidy=tidy)
     assert sorted(changed["value"]) == [2.5, 3.0, 102.5, 103.0]
     assert "Upserted 4 new/revised rows" in caplog.text
@@ -872,7 +1059,7 @@ def test_update_csv_cycle(
     assert len(stored) == 6
     assert 2.0 not in set(stored["value"])
 
-    _install(monkeypatch, _payload(1.0))
+    _install(_payload(1.0))
     assert esios.update_csv(path, 44, tidy=tidy).empty
     assert len(pd.read_csv(path)) == 6
 
@@ -881,12 +1068,12 @@ def test_new_observations(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path
 ) -> None:
     """Only missing (and optionally revised) rows come back, CSV or frame."""
-    _install(monkeypatch, _payload(1.0, 2.0, geo_name=None))
+    _install(_payload(1.0, 2.0, geo_name=None))
     existing = esios._frame(44)
     path = tmp_path / "prior.csv"
     existing.to_csv(path, index=False)
     assert len(esios.new_observations(tmp_path / "missing.csv", 44)) == 4
-    _install(monkeypatch, _payload(1.5, 2.0, 3.0, geo_name=None))
+    _install(_payload(1.5, 2.0, 3.0, geo_name=None))
     for prior in (existing, path):
         new = esios.new_observations(prior, 44)
         assert sorted(new["value"]) == [1.5, 3.0, 101.5, 103.0]
@@ -900,7 +1087,7 @@ def test_cli_tidy_parquet_and_update(
     cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """--tidy, .parquet output, to-parquet and update-csv work through fire."""
-    _install(monkeypatch, _payload(1.0, 2.0))
+    _install(_payload(1.0, 2.0))
     assert "€/MWh" in fire.Fire(cli, command=["indicator", "44", "--tidy"])
     fire.Fire(cli, command=["indicator", "44", "--out", "a.parquet"])
     assert len(pd.read_parquet(tmp_path / "outputs" / "a.parquet")) == 4

@@ -49,6 +49,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- HTTP now goes through `requests` instead of the standard library's
+  `urllib.request`, so all of the author's API wrappers share one HTTP stack.
+  `EsiosClient` takes a new keyword-only `session=` (a `requests.Session`,
+  used exactly as passed, for proxies or adapters); otherwise it creates one
+  that sends the User-Agent `esios-api (+https://github.com/hmorao95/esios-api)`
+  (previously urllib's default `Python-urllib/3.x` went out). The retry loop,
+  backoff and WARNING lines, throttle, cache (key unchanged), timeouts, error
+  messages and exceptions are as before; network errors are now the
+  `requests` ones (`ConnectionError`, `Timeout`, `ChunkedEncodingError`), and
+  any other `requests` failure is raised as `EsiosError` without a retry.
+  `requests` is a new runtime dependency. The token-masking log filter now
+  also sits on `urllib3.util.retry`, as urllib3 logs request URLs at DEBUG.
 - Repository renamed from `pyesios` to `esios-api`, and the distribution from
   `pyesios` to `esios-api`. The old distribution name `pyesios` is already
   taken on PyPI by an unrelated project, which this rename avoids. The import
@@ -82,6 +94,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `start_date=2023`. A bare year now means the whole year (`--start 2023` is
   2023-01-01, `--end 2023` is 2023-12-31, inclusive); any other digits-only value
   (such as `20240101`) is rejected with a one-line `Error:` before any request.
+- End bounds at month or quarter precision are now whole periods, in the
+  library as well as the CLI: `end="2005-06"` means through
+  2005-06-30T23:59:59 and `end="2005-Q2"` (or `2005Q2`) through 2005-06-30,
+  instead of the bare `2005-06` being passed to ESIOS as-is. A bare year works
+  the same way in the library (`end="2005"` is through 2005-12-31), and a
+  year, quarter or month start means its first day. Full dates and datetimes
+  are unchanged.
 
 ## [0.1.0] - 2026-09-25
 

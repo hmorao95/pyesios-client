@@ -19,6 +19,7 @@ dependencies = [
     "fire>=0.6",
     "colorlog>=6.8",
     "pyarrow>=15.0",
+    "requests>=2.34.2",
 ]
 
 [project.urls]
@@ -47,11 +48,13 @@ dev = [
     "pytest>=9.2.0",
     "pytest-cov>=5.0",
     "pytest-sugar>=1.0",
+    "responses>=0.26.3",
 ]
 typing = [
     "pandas-stubs>=2.0",
     "polars[rtcompat]>=2.0.0",
     "ty>=0.0.94",
+    "types-requests>=2.33.0.20261030",
 ]
 
 [tool.uv]

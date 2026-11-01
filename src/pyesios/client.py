@@ -10,18 +10,19 @@ variable or passed to :class:`EsiosClient`; it is never written to disk.
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import json
 import logging
 import os
+import re
 import time
-import urllib.error
 import urllib.parse
-import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, overload
 
 import pandas as pd
+import requests
 
 from pyesios._frames import as_polars as as_polars_frame
 from pyesios._frames import (
@@ -46,11 +47,30 @@ DEFAULT_BASE_URL = "https://api.esios.ree.es"
 _ACCEPT = "application/json; application/vnd.esios-api-v2+json"
 _ISO_DATE_LENGTH = 10  # len("YYYY-MM-DD")
 _HTTP_UNAUTHORIZED = 401
+_HTTP_BAD_REQUEST = 400
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
 _ALLOWED_SCHEMES = ("http", "https")
 # Version prefix of on-disk cache filenames. Bump it whenever the key scheme
 # changes so entries written under an older scheme can never be served.
 _CACHE_KEY_VERSION = "v2"
+
+# Sent by every session the client creates. A caller's ``session=`` is used as
+# passed, its headers untouched.
+_USER_AGENT = "esios-api (+https://github.com/hmorao95/esios-api)"
+
+# Transient transport failures worth retrying (where ``urllib``'s ``URLError``
+# and socket errors were caught before). A connect timeout is a
+# ``ConnectionError`` too; a read timeout only a ``Timeout``.
+_NETWORK_ERRORS = (
+    requests.ConnectionError,
+    requests.Timeout,
+    requests.exceptions.ChunkedEncodingError,
+)
+
+# Start/end text at year, quarter or month precision; see ``_fmt``.
+_YEAR = re.compile(r"(\d{4})")
+_QUARTER = re.compile(r"(\d{4})-?[Qq]([1-4])")
+_MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
 
 # The package logger. As a library it only emits records; the NullHandler keeps
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
@@ -68,12 +88,12 @@ class _RedactKeyFilter(logging.Filter):
     """
     Remove registered tokens from log records.
 
-    The token travels only in the ``x-api-key`` header, which neither this
-    package nor ``urllib`` logs, so no URL pattern is needed. The filter sits on
-    the package logger (and on ``urllib3.connectionpool``, for applications
-    that route the same requests through it) as a safety net: every registered
-    token is replaced with ``***`` wherever it appears. Records are never
-    dropped, only their text changes.
+    The token travels only in the ``x-api-key`` header. ``urllib3`` (under
+    ``requests``) logs each request's URL at DEBUG, but never its headers, so
+    no URL pattern is needed. The filter sits on the package logger and on
+    ``urllib3.connectionpool`` and ``urllib3.util.retry`` as a safety net:
+    every registered token is replaced with ``***`` wherever it appears.
+    Records are never dropped, only their text changes.
     """
 
     def __init__(self) -> None:
@@ -104,7 +124,7 @@ class _RedactKeyFilter(logging.Filter):
 # One filter instance for the process; every token a client uses is registered
 # on it (see ``_register_secret``).
 _REDACT_FILTER = _RedactKeyFilter()
-for _name in ("urllib3.connectionpool", "pyesios"):
+for _name in ("urllib3.connectionpool", "urllib3.util.retry", "pyesios"):
     logging.getLogger(_name).addFilter(_REDACT_FILTER)
 
 
@@ -154,17 +174,49 @@ def _cache_key(prefix: str, path: str, params: dict[str, Any]) -> str:
     return f"{_CACHE_KEY_VERSION}_{prefix}_{digest}"
 
 
+def _period_bounds(text: str) -> tuple[str, str] | None:
+    """
+    Return the first and last day of a year, quarter or month.
+
+    Args:
+        text (str): ``YYYY``, ``YYYY-Qn`` (or ``YYYYQn``) or ``YYYY-MM``.
+
+    Returns:
+        tuple[str, str] | None: The first and last ``YYYY-MM-DD`` of the
+        period, or ``None`` if ``text`` is none of those forms.
+    """
+    if match := _YEAR.fullmatch(text):
+        first_month, last_month = 1, 12
+    elif match := _QUARTER.fullmatch(text):
+        last_month = 3 * int(match[2])
+        first_month = last_month - 2
+    elif match := _MONTH.fullmatch(text):
+        first_month = last_month = int(match[2])
+    else:
+        return None
+    year = int(match[1])
+    last_day = calendar.monthrange(year, last_month)[1]
+    return (
+        f"{year:04d}-{first_month:02d}-01",
+        f"{year:04d}-{last_month:02d}-{last_day:02d}",
+    )
+
+
 def _fmt(value: str | date, *, end_of_day: bool) -> str:
     """
     Coerce a date or datetime into the ISO string ESIOS expects.
 
-    A bare ``YYYY-MM-DD`` gains a time of day, so an end date covers the whole
-    day. Anything else (full ISO datetimes, odd strings) passes through as text.
+    Both bounds are inclusive. A bare ``YYYY-MM-DD`` gains a time of day, so an
+    end date covers the whole day. A year (``2005``), quarter (``2005-Q2`` or
+    ``2005Q2``) or month (``2005-06``) covers the whole period: as a start it
+    is the period's first instant, as an end its last (``2005-06`` ends at
+    ``2005-06-30T23:59:59``). Anything else (full ISO datetimes, odd strings)
+    passes through as text.
 
     Args:
         value (str | date): A date, datetime or date-like string.
-        end_of_day (bool): Pad a bare date with ``23:59:59`` instead of
-            ``00:00:00``.
+        end_of_day (bool): Use the last instant of the day or period (an end
+            bound) instead of the first (a start bound).
 
     Returns:
         str: The value as an ESIOS date string.
@@ -172,6 +224,8 @@ def _fmt(value: str | date, *, end_of_day: bool) -> str:
     text = str(value)
     if "T" in text:
         return text
+    if bounds := _period_bounds(text):
+        text = bounds[1] if end_of_day else bounds[0]
     if len(text) == _ISO_DATE_LENGTH:
         return text + ("T23:59:59" if end_of_day else "T00:00:00")
     return text
@@ -196,6 +250,10 @@ class EsiosClient:
         max_retries (int): Retries for HTTP 429/5xx answers and network errors.
         retry_backoff (float): Base of the exponential backoff between retries.
         throttle (float): Seconds to sleep after each successful request.
+        session (requests.Session | None): Optional pre-configured HTTP session
+            (proxies, adapters, custom headers). It is used exactly as passed,
+            its headers untouched; when omitted a new session is created with
+            the package User-Agent.
 
     Raises:
         ValueError: If ``base_url`` is not an ``http`` or ``https`` URL.
@@ -211,6 +269,7 @@ class EsiosClient:
         max_retries: int = 3,
         retry_backoff: float = 2.0,
         throttle: float = 0.4,
+        session: requests.Session | None = None,
     ) -> None:
         """
         Store the settings; see the class docstring for the arguments.
@@ -221,7 +280,7 @@ class EsiosClient:
         self._token = token or os.environ.get("ESIOS_TOKEN")
         _register_secret(self._token)
         self.base_url = base_url.rstrip("/")
-        # urllib also opens file:// and other schemes; only allow web URLs.
+        # Only web URLs: fail early with a clear message for anything else.
         if urllib.parse.urlsplit(self.base_url).scheme not in _ALLOWED_SCHEMES:
             msg = f"base_url must be an http(s) URL, got {base_url!r}"
             raise ValueError(msg)
@@ -232,6 +291,12 @@ class EsiosClient:
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
         self.throttle = throttle
+        if session is None:
+            session = requests.Session()
+            # Assign rather than ``setdefault``: a fresh session already carries
+            # requests' own ``python-requests/x.y`` User-Agent.
+            session.headers["User-Agent"] = _USER_AGENT
+        self.session = session
 
     # -- low level ---------------------------------------------------------
     def _headers(self) -> dict[str, str]:
@@ -287,13 +352,14 @@ class EsiosClient:
                 )
                 return cached
         url = f"{self.base_url}{path}"
+        # Encode the query here (not via requests' ``params=``) so the URL that
+        # is sent, logged and named in errors is exactly ``urlencode(doseq)``.
         if params:
             url += "?" + urllib.parse.urlencode(params, doseq=True)
-        # The scheme is checked in __init__, so this only ever opens http(s).
-        req = urllib.request.Request(url, headers=self._headers())  # ruff: ignore[suspicious-url-open-usage]
+        headers = self._headers()
         # The URL carries no token (it travels in a header).
         _log.debug("GET %s", url)
-        data = self._urlopen(req)
+        data = self._get(url, headers)
         if cache_file is not None:
             cache_file.write_text(json.dumps(data), encoding="utf-8")
         return data
@@ -316,12 +382,16 @@ class EsiosClient:
         )
         time.sleep(delay)
 
-    def _urlopen(self, req: urllib.request.Request) -> dict[str, Any]:
+    def _get(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
         """
-        Open a request, retrying transient failures with exponential backoff.
+        GET a URL, retrying transient failures with exponential backoff.
+
+        The retries are this loop's own (the session's adapter does not retry),
+        so each one is logged at WARNING by :meth:`_backoff`.
 
         Args:
-            req (urllib.request.Request): The prepared request.
+            url (str): The full request URL, query string included.
+            headers (dict[str, str]): Per-request headers (token, ``Accept``).
 
         Returns:
             dict[str, Any]: The decoded JSON response.
@@ -330,7 +400,8 @@ class EsiosClient:
             EsiosAuthError: If ESIOS rejects the token (HTTP 401).
             EsiosHTTPError: On a non-retryable HTTP error, or a retryable one
                 once the retries are used up.
-            EsiosError: On a network error once the retries are used up.
+            EsiosError: On a network error once the retries are used up, or on
+                any other failure to send the request.
         """
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
@@ -338,34 +409,34 @@ class EsiosClient:
             # Retrying needs the try inside the loop; the overhead is irrelevant
             # next to a network round trip.
             try:
-                # The scheme is checked in __init__, so this only opens http(s).
-                with urllib.request.urlopen(req, timeout=self.timeout) as resp:  # ruff: ignore[suspicious-url-open-usage]
-                    payload: dict[str, Any] = json.load(resp)
-                    status = getattr(resp, "status", 200)
-            except urllib.error.HTTPError as exc:
-                _log.debug("HTTP %s in %.2fs", exc.code, time.monotonic() - started)
-                if exc.code == _HTTP_UNAUTHORIZED:
-                    msg = "ESIOS rejected the token (HTTP 401)."
-                    raise EsiosAuthError(msg) from exc
-                if exc.code in _RETRYABLE_STATUS and attempt < self.max_retries:
-                    self._backoff(attempt, f"HTTP {exc.code}")
-                    last = exc
-                    continue
-                msg = f"ESIOS returned HTTP {exc.code} for {req.full_url}"
-                raise EsiosHTTPError(msg) from exc
-            except urllib.error.URLError as exc:
+                resp = self.session.get(url, headers=headers, timeout=self.timeout)
+            except _NETWORK_ERRORS as exc:
                 if attempt < self.max_retries:
-                    self._backoff(attempt, f"Network error: {exc.reason}")
+                    self._backoff(attempt, f"Network error: {exc}")
                     last = exc
                     continue
                 msg = f"ESIOS request failed: {exc}"
                 raise EsiosError(msg) from exc
-            else:
-                _log.debug("HTTP %s in %.2fs", status, time.monotonic() - started)
-                if self.throttle:
-                    _log.debug("Throttling: sleeping %.3fs", self.throttle)
-                    time.sleep(self.throttle)
-                return payload
+            except requests.RequestException as exc:
+                msg = f"ESIOS request failed: {exc}"
+                raise EsiosError(msg) from exc
+            status = resp.status_code
+            _log.debug("HTTP %s in %.2fs", status, time.monotonic() - started)
+            if status >= _HTTP_BAD_REQUEST:
+                if status == _HTTP_UNAUTHORIZED:
+                    msg = "ESIOS rejected the token (HTTP 401)."
+                    raise EsiosAuthError(msg)
+                msg = f"ESIOS returned HTTP {status} for {url}"
+                if status in _RETRYABLE_STATUS and attempt < self.max_retries:
+                    self._backoff(attempt, f"HTTP {status}")
+                    last = EsiosHTTPError(msg)
+                    continue
+                raise EsiosHTTPError(msg)
+            payload: dict[str, Any] = json.loads(resp.content)
+            if self.throttle:
+                _log.debug("Throttling: sleeping %.3fs", self.throttle)
+                time.sleep(self.throttle)
+            return payload
         msg = f"ESIOS request failed after retries: {last}"
         raise EsiosError(msg)
 
@@ -518,10 +589,12 @@ class EsiosClient:
             indicator_id (int | str): Numeric ESIOS indicator id (e.g. ``884``
                 for the day-ahead technical-restriction cost, ``9``/``44`` for
                 combined-cycle PBF/PVP).
-            start (str | date | None): Start date as ``"YYYY-MM-DD"`` (or a full
-                ISO datetime).
-            end (str | date | None): End date, inclusive; a bare date covers
-                the whole day.
+            start (str | date | None): Start as ``"YYYY-MM-DD"``, a full ISO
+                datetime, or a year, quarter or month (``"2005"``,
+                ``"2005-Q2"``, ``"2005-06"``), which starts on its first day.
+            end (str | date | None): End, inclusive: a bare date covers the
+                whole day, and a year, quarter or month the whole period
+                (``"2005-06"`` runs through 2005-06-30).
             time_trunc (str | None): One of ``"hour"``, ``"day"``, ``"month"``,
                 ``"year"``.
             geo_ids (int | str | Iterable[int | str] | None): An id or iterable

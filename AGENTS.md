@@ -74,23 +74,30 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   `EM`). Raise the pyesios types (`EsiosError`, `EsiosAuthError`,
   `EsiosHTTPError`) for API failures.
 - **HTTP**: every request goes through `EsiosClient.raw`, which builds the
-  headers, uses the cache and calls `_urlopen` (retries, backoff, throttle,
-  error mapping). It uses the standard library's `urllib`, not `requests`.
-  `base_url` must be `http(s)`; keep that check, it is what makes the
-  `urlopen` calls safe.
+  URL and headers, uses the cache and calls `_get` (retries, backoff,
+  throttle, error mapping). It uses `requests`, through the client's
+  `requests.Session` (`self.session`): one the client creates with the
+  package User-Agent, or a caller's `session=` used exactly as passed. The
+  retry loop is the wrapper's own (it logs the WARNING lines); do not mount a
+  urllib3 `Retry` on the adapter. Catch `requests` exceptions, not `urllib`
+  ones. `base_url` must be `http(s)`; keep that check.
 - **Secrets**: the token travels only in the `x-api-key` header. It is never
   logged, written to a file, put in a cache filename or in an error message;
-  `_RedactKeyFilter` also masks it in log records as a safety net. Keep it
-  that way.
+  `_RedactKeyFilter` (on the `pyesios`, `urllib3.connectionpool` and
+  `urllib3.util.retry` loggers, since urllib3 logs URLs at DEBUG) also masks
+  it in log records as a safety net. Keep it that way.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 - **Imports**: absolute imports only; fire is imported lazily inside `main()` on
   purpose.
 
 ## Tests
 
-- Never hit the network in the default run. Replace `urllib.request.urlopen`
-  with the `FakeUrlopen` in `tests/test_client.py` (via `_install`), and record
-  sleeps with the `no_sleep` fixture.
+- Never hit the network in the default run. An autouse fixture routes every
+  `requests` call to the [`responses`](https://github.com/getsentry/responses)
+  mock, so an unexpected request fails; serve canned answers with the
+  `FakeApi` in `tests/test_client.py` (via `_install`: dicts are JSON bodies,
+  `_Status` an HTTP error, exceptions such as `requests.ConnectionError` are
+  raised), and record sleeps with the `no_sleep` fixture.
 - CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
 - Add tests for every new behaviour; keep coverage healthy.
 

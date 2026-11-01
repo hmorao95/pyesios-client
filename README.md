@@ -20,7 +20,9 @@ technology, demand and more. This wrapper handles the API's details:
 - Fetches an indicator's time series into a tidy `pandas` DataFrame, with the
   `datetime` column parsed to UTC, at hourly, daily, monthly or yearly
   resolution and optionally filtered by geography.
-- Pads bare dates so an end date covers the whole day.
+- Treats start and end as inclusive periods: a bare date covers the whole day,
+  and a year, quarter or month (`"2005"`, `"2005-Q2"`, `"2005-06"`) the whole
+  period, so `end="2005-06"` runs through 2005-06-30 23:59:59.
 - Retries HTTP 429/5xx answers and network errors with exponential backoff,
   and throttles between requests.
 - Caches raw JSON responses on disk for reproducibility.
@@ -77,11 +79,20 @@ df = client.indicator(
 )
 ```
 
-`indicator(...)` accepts `start`, `end` (`"YYYY-MM-DD"` or ISO), `time_trunc`
-(`"hour" | "day" | "month" | "year"`), and `geo_ids`. Pass `as_dataframe=False`
-for the raw `indicator` dict, or use `client.raw(path, params)` for any endpoint.
-Errors raise `EsiosAuthError` (missing or rejected token), `EsiosHTTPError`
-(non-retryable HTTP error) or their base class `EsiosError`.
+`indicator(...)` accepts `start`, `end` (`"YYYY-MM-DD"`, ISO, or a year,
+quarter or month such as `"2024"`, `"2024-Q2"`, `"2024-06"`), `time_trunc`
+(`"hour" | "day" | "month" | "year"`), and `geo_ids`. Both bounds are
+inclusive: an end date covers the whole day, and an end year, quarter or month
+the whole period (`end="2024-06"` runs through 2024-06-30 23:59:59). Pass
+`as_dataframe=False` for the raw `indicator` dict, or use
+`client.raw(path, params)` for any endpoint. Errors raise `EsiosAuthError`
+(missing or rejected token), `EsiosHTTPError` (non-retryable HTTP error) or
+their base class `EsiosError`.
+
+HTTP goes through [`requests`](https://requests.readthedocs.io/). Pass your
+own `requests.Session` (proxies, adapters, headers) with
+`EsiosClient(session=...)`; it is used exactly as given. Otherwise the client
+creates one with the User-Agent `esios-api (+https://github.com/hmorao95/esios-api)`.
 
 See [`examples/quickstart.py`](examples/quickstart.py) for a runnable script.
 
@@ -180,8 +191,8 @@ handler. Requests (the URL, which carries no token), HTTP status and timing,
 cache hits and throttle sleeps go out at `DEBUG`; retries at `WARNING`; one
 summary line per fetch (and per file the CLI writes) at `INFO`. The token
 travels only in the `x-api-key` header and is never logged; as a safety net, a
-registered token that reaches the `pyesios` or `urllib3.connectionpool` loggers
-is masked as `***`.
+registered token that reaches the `pyesios`, `urllib3.connectionpool` or
+`urllib3.util.retry` loggers is masked as `***`.
 
 ```python
 import logging
