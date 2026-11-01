@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-11-01
+
 ### Added
 
 - Documentation site (Sphinx + PyData theme + MyST) under `docs/`: installation,
@@ -124,5 +126,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and network errors, and a throttle between requests.
 - `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
 
-[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/hmorao95/esios-api/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hmorao95/esios-api/releases/tag/v0.1.0

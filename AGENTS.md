@@ -129,8 +129,11 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
      **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
-- Publishing: a published GitHub release triggers
+- Releases are **GitHub releases only**: a published release does **not**
+  publish to PyPI. The package is not on PyPI, and the PyPI name
+  `esios-api` is taken by another project, so publishing would need a new
+  distribution name.
   `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
-  Publishing, no token). The package is not on PyPI yet, so the `pypi`
-  environment and trusted publisher must be set up first. The publish job
-  re-checks that the tag, `pyproject` and `CITATION` versions all agree.
+  Publishing, no token) runs only by hand (`workflow_dispatch`); run it on the
+  release tag so it re-checks that the tag, `pyproject` and `CITATION` versions
+  agree, after setting up the `pypi` environment and a trusted publisher.
