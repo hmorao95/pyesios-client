@@ -83,6 +83,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   Google docstrings), `mypy --strict`, `ty`, codespell, deptry, interrogate
   (docstring coverage >= 95%) and pytest with coverage, all run in CI.
 - Docstrings converted from NumPy to Google style.
+- CI fails when test coverage drops below 98%: `fail_under = 98` in
+  `[tool.coverage.report]`, which `uv run pytest` enforces (coverage was
+  100.00% when the threshold was set).
 
 ### Fixed
 
