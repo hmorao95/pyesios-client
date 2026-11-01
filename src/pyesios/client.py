@@ -13,7 +13,6 @@ from __future__ import annotations
 import calendar
 import hashlib
 import json
-import logging
 import os
 import re
 import time
@@ -23,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Literal, overload
 
 import pandas as pd
 import requests
+from wrapkit.log import RedactFilter, package_logger
 
 from pyesios._frames import as_polars as as_polars_frame
 from pyesios._frames import (
@@ -72,72 +72,20 @@ _YEAR = re.compile(r"(\d{4})")
 _QUARTER = re.compile(r"(\d{4})-?[Qq]([1-4])")
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
 
-# The package logger. As a library it only emits records; the NullHandler keeps
+# The package logger. As a library it only emits records; its NullHandler keeps
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
 # attaches a handler, e.g. ``logging.getLogger("pyesios").setLevel("DEBUG")``.
-_log = logging.getLogger("pyesios")
-_log.addHandler(logging.NullHandler())
+_log = package_logger("pyesios")
 
-# Tokens shorter than this are not registered for masking: replacing a tiny
-# string everywhere would mangle unrelated text. Real ESIOS tokens are 64
-# characters long.
-_MIN_SECRET_LENGTH = 8
-
-
-class _RedactKeyFilter(logging.Filter):
-    """
-    Remove registered tokens from log records.
-
-    The token travels only in the ``x-api-key`` header. ``urllib3`` (under
-    ``requests``) logs each request's URL at DEBUG, but never its headers, so
-    no URL pattern is needed. The filter sits on the package logger and on
-    ``urllib3.connectionpool`` and ``urllib3.util.retry`` as a safety net:
-    every registered token is replaced with ``***`` wherever it appears.
-    Records are never dropped, only their text changes.
-    """
-
-    def __init__(self) -> None:
-        """Start with no registered tokens."""
-        super().__init__()
-        self.secrets: set[str] = set()
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        """
-        Redact registered tokens from a record's message.
-
-        Args:
-            record (logging.LogRecord): The record about to be emitted.
-
-        Returns:
-            bool: Always ``True``: the record is kept, only its text changes.
-        """
-        message = record.getMessage()
-        cleaned = message
-        for secret in self.secrets:
-            cleaned = cleaned.replace(secret, "***")
-        if cleaned != message:
-            # Freeze the cleaned text so later formatting cannot re-insert it.
-            record.msg, record.args = cleaned, ()
-        return True
-
-
-# One filter instance for the process; every token a client uses is registered
-# on it (see ``_register_secret``).
-_REDACT_FILTER = _RedactKeyFilter()
-for _name in ("urllib3.connectionpool", "urllib3.util.retry", "pyesios"):
-    logging.getLogger(_name).addFilter(_REDACT_FILTER)
-
-
-def _register_secret(token: str | None) -> None:
-    """
-    Register a token with the redaction filter.
-
-    Args:
-        token (str | None): The token to scrub from logs; ``None`` or a token
-            shorter than ``_MIN_SECRET_LENGTH`` is ignored.
-    """
-    if token and len(token) >= _MIN_SECRET_LENGTH:
-        _REDACT_FILTER.secrets.add(token)
+# One redaction filter for the process. The token travels only in the
+# ``x-api-key`` header, never in a URL, so no query-parameter pattern is needed;
+# every token a client uses is registered on it (``_register_secret``; tokens
+# shorter than eight characters are ignored, real ESIOS tokens have 64) and
+# replaced with ``***`` wherever it appears. It sits on the package logger and
+# on the HTTP loggers (``urllib3.connectionpool`` and ``urllib3.util.retry``,
+# which log URLs at DEBUG, plus ``httpx``) as a safety net.
+_REDACT_FILTER = RedactFilter().install("pyesios")
+_register_secret = _REDACT_FILTER.register
 
 
 def _cache_key(prefix: str, path: str, params: dict[str, Any]) -> str:

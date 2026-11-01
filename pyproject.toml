@@ -15,11 +15,11 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    "pandas>=1.5",
-    "fire>=0.6",
-    "colorlog>=6.8",
+    "pandas>=2.2",
     "pyarrow>=15.0",
     "requests>=2.34.2",
+    # Shared plumbing (logging, redaction, CLI helpers, frames), by tag.
+    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.2.0",
 ]
 
 [project.urls]
@@ -68,16 +68,21 @@ default-groups = ["dev", "typing"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.metadata]
+# wrapkit is installed from GitHub by tag (it is not on PyPI).
+allow-direct-references = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/pyesios"]
 
 # --------------------------------------------------------------------------- #
 # deptry
 # --------------------------------------------------------------------------- #
-# pandas and fire are imported directly. pyarrow is the engine pandas uses for
-# ``to_parquet``; the package never imports it, so deptry would flag it unused.
+# pandas and wrapkit are imported directly. pyarrow is the engine pandas uses
+# for ``to_parquet``; the package never imports it, so deptry would flag it
+# unused. The polars extra is imported (lazily) by wrapkit, not by the package.
 [tool.deptry.per_rule_ignores]
-DEP002 = ["pyarrow"]
+DEP002 = ["pyarrow", "polars"]
 
 # --------------------------------------------------------------------------- #
 # codespell
@@ -180,7 +185,6 @@ select = [
 ]
 ignore = [
     "multi-line-summary-first-line",    # multi-line docstring summary starts on the second line (house style)
-    "import-outside-top-level", # fire is imported inside main() on purpose
     "missing-trailing-comma",  # conflicts with ruff-format
     "single-line-implicit-string-concatenation",  # conflicts with ruff-format
     "too-many-arguments", # the indicator query genuinely has many filters

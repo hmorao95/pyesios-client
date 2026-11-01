@@ -4,8 +4,13 @@ Private helpers for the opt-in outputs and the incremental CSV updates.
 The client's data methods call :func:`finish_tidy` and :func:`as_polars` at the
 end, and :meth:`~pyesios.EsiosClient.update_csv` and
 :meth:`~pyesios.EsiosClient.new_observations` are thin wrappers over
-:func:`update_csv_file` and :func:`new_rows`. The logic follows ``eia-api``, so
-the wrappers behave alike and their files can be combined.
+:func:`update_csv_file` and :func:`new_rows`. The polars conversion, the tidy
+column order and dtypes and the Parquet writer come from ``wrapkit``, shared by
+the wrappers so their files can be combined. The timestamp handling and the
+incremental logic stay here: the default shape is keyed on a tz-aware
+``datetime`` compared in UTC, keys are typed from the fresh frame, a shape
+mismatch is a clear error and the merged file is sorted on typed keys, none of
+which ``wrapkit.incremental`` does.
 """
 
 from __future__ import annotations
@@ -15,6 +20,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
+from wrapkit import frames as wrapkit_frames
+from wrapkit.io import write_frame
 
 if TYPE_CHECKING:
     from collections.abc import Hashable, Sequence
@@ -42,22 +49,19 @@ def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
         frame (pd.DataFrame): The frame to convert.
 
     Returns:
-        pl.DataFrame: The same rows and columns as a polars DataFrame.
-
-    Raises:
-        ImportError: If polars is not installed.
+        pl.DataFrame: The same rows and columns as a polars DataFrame. If
+        polars is not installed, the ``ImportError`` names the extra.
     """
-    try:
-        import polars as pl  # Optional extra, imported on demand.
-    except ImportError as exc:
-        msg = f'polars is not installed; install it with pip install "{_DIST}[polars]"'
-        raise ImportError(msg) from exc
-    return pl.from_pandas(frame)
+    return wrapkit_frames.as_polars(frame, _DIST)
 
 
 def finish_tidy(frame: pd.DataFrame, dims: Sequence[str]) -> pd.DataFrame:
     """
     Give a long frame the tidy column order, dtypes and sort order.
+
+    Integer codes with gaps (which pandas stores as floats) are first turned
+    back into integers, so ``geo_id`` reads ``8741``, not ``8741.0``; the
+    shared :func:`wrapkit.frames.tidy_frame` does the rest.
 
     Args:
         frame (pd.DataFrame): Rows with ``date`` (tz-naive), the dimension
@@ -68,17 +72,12 @@ def finish_tidy(frame: pd.DataFrame, dims: Sequence[str]) -> pd.DataFrame:
         pd.DataFrame: Exactly ``date``, the dimensions, ``value`` (float64) and
         ``unit`` (string), sorted by the dimensions then ``date``.
     """
-    frame = frame.reset_index(drop=True)
-    out = pd.DataFrame({"date": pd.to_datetime(frame["date"]).astype("datetime64[ns]")})
+    frame = frame.copy()
     for dim in dims:
         column = frame[dim]
         if pd.api.types.is_float_dtype(column) and (column.dropna() % 1 == 0).all():
-            # Integer codes with gaps arrive as floats; keep 8741, not 8741.0.
-            column = column.astype("Int64")
-        out[dim] = column.astype("string")
-    out["value"] = pd.to_numeric(frame["value"], errors="coerce").astype("float64")
-    out["unit"] = frame["unit"].astype(pd.StringDtype())
-    return out.sort_values([*dims, "date"], kind="stable").reset_index(drop=True)
+            frame[dim] = column.astype("Int64")
+    return wrapkit_frames.tidy_frame(frame, dims)
 
 
 def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
@@ -92,10 +91,9 @@ def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     Returns:
         Path: The path that was written.
     """
-    path = Path(path)
-    frame.to_parquet(path, index=False)
-    _log.info("Wrote %d rows to %s", len(frame), path)
-    return path
+    written = write_frame(frame, path, "parquet")
+    _log.info("Wrote %d rows to %s", len(frame), written)
+    return written
 
 
 #: ``time_trunc`` values whose periods are calendar days or longer. Their

@@ -23,6 +23,20 @@ Layout:
 - `examples/`: a runnable quickstart script (linted by ruff).
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
+Shared plumbing comes from [wrapkit](https://github.com/hmorao95/wrapkit),
+pinned by git tag in `pyproject.toml`: the package logger and token redaction
+filter, CLI logging, `main()` (via `wrapkit.cli.run`, which also pins a bare
+`--tidy`), `outputs/` routing, polars conversion, the tidy column order and
+dtypes (`tidy_frame`) and the file writers. Fix shared bugs there, release a
+tag, then bump the pin here. These stay in the wrapper because their behaviour
+differs: the retry loop (its WARNING wording and `retry_backoff**attempt`
+delays), the pause-after-request throttle, the JSON cache and its versioned
+`_cache_key`, the User-Agent, the inclusive start/end handling (`_fmt`,
+`_date_arg`), `period_start` (UTC for sub-daily data, local calendar start
+otherwise), the float-to-integer code fix in `finish_tidy`, the incremental
+helpers (tz-aware keys compared in UTC, typed keys, a shape-mismatch error)
+and the `--log-level` check (Fire may pass the level as an int).
+
 ## Setup
 
 Managed with [uv](https://docs.astral.sh/uv/). One command:
@@ -89,12 +103,13 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   ones. `base_url` must be `http(s)`; keep that check.
 - **Secrets**: the token travels only in the `x-api-key` header. It is never
   logged, written to a file, put in a cache filename or in an error message;
-  `_RedactKeyFilter` (on the `pyesios`, `urllib3.connectionpool` and
-  `urllib3.util.retry` loggers, since urllib3 logs URLs at DEBUG) also masks
-  it in log records as a safety net. Keep it that way.
+  `_REDACT_FILTER` (a `wrapkit.log.RedactFilter` on the `pyesios`,
+  `urllib3.connectionpool`, `urllib3.util.retry` and `httpx` loggers, since
+  urllib3 logs URLs at DEBUG) also masks it in log records as a safety net;
+  `_register_secret` adds each client's token to it. Keep it that way.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
-- **Imports**: absolute imports only; fire is imported lazily inside `main()` on
-  purpose.
+- **Imports**: absolute imports only; fire, colorlog and polars are imported
+  lazily (inside wrapkit's CLI, logging and polars helpers) on purpose.
 
 ## Tests
 

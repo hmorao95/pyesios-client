@@ -10,14 +10,18 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
+
+from wrapkit.cli import resolve_out, run
+from wrapkit.io import write_frame
+from wrapkit.log import LOG_LEVELS, configure_logging
 
 from pyesios.client import EsiosClient
 from pyesios.exceptions import EsiosError
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     import pandas as pd
 
 _CATALOG_COLUMNS = ["id", "name"]
@@ -25,41 +29,17 @@ _CATALOG_COLUMNS = ["id", "name"]
 _log = logging.getLogger("pyesios")
 
 # Levels accepted by the CLI's ``--log-level`` flag.
-_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+_LOG_LEVELS = LOG_LEVELS
 
 # Marks the handlers the CLI installs, so reconfiguring replaces them instead of
 # stacking duplicates.
 _CLI_HANDLER_FLAG = "_pyesios_cli_handler"
 
+# Boolean flags pinned to ``True`` wherever they appear (see ``main``).
+_BOOL_FLAGS = ("tidy",)
+
 # Digits in a bare year such as ``2024``, accepted for ``--start``/``--end``.
 _YEAR_LENGTH = 4
-
-
-class _PlainFormatter(logging.Formatter):
-    """
-    A file formatter that always renders tracebacks without color.
-
-    ``logging`` caches a record's formatted traceback in ``exc_text`` for the
-    next handler. The colored console formatter (on Python 3.13+) renders it
-    with ANSI color codes, which would then leak into the log file; this
-    formatter ignores the cache and formats the traceback itself.
-    """
-
-    def format(self, record: logging.LogRecord) -> str:
-        """
-        Format a record, re-rendering any traceback as plain text.
-
-        Args:
-            record (logging.LogRecord): The record to format.
-
-        Returns:
-            str: The formatted line(s).
-        """
-        cached, record.exc_text = record.exc_text, None
-        try:
-            return super().format(record)
-        finally:
-            record.exc_text = cached
 
 
 def _configure_logging(
@@ -84,51 +64,15 @@ def _configure_logging(
     Raises:
         ValueError: If ``level`` is not one of the accepted names.
     """
-    # Imported lazily, like fire: only the CLI needs colored output.
-    import colorlog
-
+    # Checked here, not only in wrapkit: Fire passes ``--log-level 10`` as an
+    # int, which needs ``str()`` before ``upper()``.
     name = str(level).upper()
     if name not in _LOG_LEVELS:
         msg = f"log_level must be one of {', '.join(_LOG_LEVELS)}, got {level!r}."
         raise ValueError(msg)
-    console_level = getattr(logging, name)
-
-    # Drop the handlers a previous call installed, keep anything else.
-    for handler in list(_log.handlers):
-        if getattr(handler, _CLI_HANDLER_FLAG, False):
-            _log.removeHandler(handler)
-            handler.close()
-
-    console = colorlog.StreamHandler(sys.stderr)
-    console.setLevel(console_level)
-    console.setFormatter(
-        colorlog.ColoredFormatter(
-            "%(log_color)s%(asctime)s - %(levelname)s%(reset)s %(message)s",
-            datefmt="%H:%M:%S",
-            log_colors={
-                "DEBUG": "cyan",
-                "INFO": "green",
-                "WARNING": "yellow",
-                "ERROR": "red",
-                "CRITICAL": "red,bg_white",
-            },
-        )
+    configure_logging(
+        _log, name, str(log_file) if log_file else None, flag=_CLI_HANDLER_FLAG
     )
-    handlers: list[logging.Handler] = [console]
-
-    if log_file:
-        file_handler = logging.FileHandler(log_file, mode="a", encoding="utf-8")
-        file_handler.setLevel(logging.DEBUG)
-        file_handler.setFormatter(
-            _PlainFormatter("%(asctime)s - %(name)s - %(levelname)s - %(message)s")
-        )
-        handlers.append(file_handler)
-
-    for handler in handlers:
-        setattr(handler, _CLI_HANDLER_FLAG, True)
-        _log.addHandler(handler)
-    # The logger must pass the most verbose level any handler wants.
-    _log.setLevel(logging.DEBUG if log_file else console_level)
 
 
 def _date_arg(value: object, *, end: bool) -> str | None:
@@ -206,12 +150,7 @@ class _Cli:
         Returns:
             str: The resolved path to write to.
         """
-        candidate = Path(path)
-        if candidate.parent == Path():
-            outputs = Path("outputs")
-            outputs.mkdir(exist_ok=True)
-            return str(outputs / candidate.name)
-        return path
+        return resolve_out(path)
 
     @staticmethod
     def _catalog_text(frame: pd.DataFrame) -> str:
@@ -294,12 +233,15 @@ class _Cli:
         if not out:
             return frame.to_string(index=False)
         out = self._resolve_out(out)
-        if out.lower().endswith(".parquet"):
-            frame.to_parquet(out, index=False)
-        elif out.lower().endswith(".json"):
-            frame.to_json(out, orient="records", date_format="iso", indent=2)
+        # Chosen here rather than by wrapkit's suffix rule, which would write
+        # ``.xlsx`` as Excel; this command writes anything else as CSV.
+        lowered = out.lower()
+        if lowered.endswith(".parquet"):
+            write_frame(frame, out, "parquet")
+        elif lowered.endswith(".json"):
+            write_frame(frame, out, "json")
         else:
-            frame.to_csv(out, index=False)
+            write_frame(frame, out, "csv")
         _log.info("Wrote %d rows to %s", len(frame), out)
         return f"Wrote {len(frame):,} rows -> {out}"
 
@@ -403,21 +345,19 @@ def main() -> None:
     """
     Run the Fire-generated command-line interface.
 
-    Raises:
-        SystemExit: With code 1 after printing a concise message for an expected
-            error (missing or rejected token, HTTP or network failure, bad
-            argument).
+    An expected error (missing or rejected token, HTTP or network failure, bad
+    argument) prints a one-line ``Error: ...`` and exits with code 1; the
+    traceback still goes to the log (shown with ``--log-level DEBUG`` and
+    always written to ``--log-file``). A bare ``--tidy`` is pinned to ``True``,
+    so it works anywhere on the command line.
     """
-    import fire
-
-    try:
-        fire.Fire(_Cli, name="pyesios")
-    except (EsiosError, ValueError, OSError) as exc:
-        # The traceback still goes to the log (shown with --log-level DEBUG and
-        # always written to --log-file).
-        _log.debug("Command failed", exc_info=True)
-        print(f"Error: {exc}", file=sys.stderr)  # ruff: ignore[print] - CLI error output
-        raise SystemExit(1) from exc
+    run(
+        _Cli,
+        name="pyesios",
+        logger=_log,
+        expected=(EsiosError, ValueError, OSError),
+        bool_flags=_BOOL_FLAGS,
+    )
 
 
 if __name__ == "__main__":

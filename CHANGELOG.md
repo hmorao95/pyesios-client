@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The shared plumbing now comes from
+  [`wrapkit`](https://github.com/hmorao95/wrapkit) v0.2.0, a new runtime
+  dependency installed from GitHub by tag: the package logger and the token
+  redaction filter, CLI logging (`--log-level`, `--log-file`), the `main()`
+  runner, the `outputs/` routing, polars conversion, the tidy column order and
+  dtypes, and the CSV/Parquet/JSON writers. `fire` and `colorlog` now arrive
+  through it, and the pandas floor rises from 1.5 to 2.2 (wrapkit's). The
+  public API, outputs, cache files and messages are unchanged.
+- A bare `--tidy` now works anywhere on the command line: it no longer takes
+  the next word as its value, so `pyesios to-parquet --tidy r.parquet 884`
+  works. Switch it off with `--tidy=False` or `--notidy`; `--tidy False` (with
+  a space) no longer does.
 - `pre-commit` is no longer a dev dependency: run the hooks with
   `uvx pre-commit` (for example `uvx pre-commit install`). This drops
   `virtualenv` and `filelock` from `uv.lock`; filelock has no patched release
