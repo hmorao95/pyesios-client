@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- wrapkit pin moved from v0.2.0 to [v0.2.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.1):
+  log lines mask registered secrets longest first, so a secret that
+  contains another is never masked in pieces. No other change here.
 - The shared plumbing now comes from
   [`wrapkit`](https://github.com/hmorao95/wrapkit) v0.2.0, a new runtime
   dependency installed from GitHub by tag: the package logger and the token
