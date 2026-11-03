@@ -262,7 +262,7 @@ Tests mock the HTTP layer, so they need neither a token nor network access.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *esios-api* (version 0.2.0). https://github.com/hmorao95/esios-api
+> Morão, H. (2026). *esios-api* (version 0.3.0). https://github.com/hmorao95/esios-api
 
 ## License
 
