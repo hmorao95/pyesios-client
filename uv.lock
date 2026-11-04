@@ -720,7 +720,7 @@ wheels = [
 
 [[package]]
 name = "esios-api"
-version = "0.3.0"
+version = "0.3.1"
 source = { editable = "." }
 default-groups = ["dev", "typing"]
 dependencies = [

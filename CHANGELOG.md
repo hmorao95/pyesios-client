@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-11-03
+
+### Changed
+
+- `.gitignore` now also ignores LaTeX build files (`*.aux`, `*.log`,
+  `*.synctex.gz`, `*.fdb_latexmk` and the like) and Jupyter checkpoints
+  (`.ipynb_checkpoints/`). No change to the package.
+
 ## [0.3.0] - 2026-11-03
 
 ### Changed
@@ -150,7 +158,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and network errors, and a throttle between requests.
 - `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
 
-[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/hmorao95/esios-api/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hmorao95/esios-api/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/esios-api/releases/tag/v0.2.0
 [0.1.0]: https://github.com/hmorao95/esios-api/releases/tag/v0.1.0
