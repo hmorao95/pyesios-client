@@ -53,6 +53,11 @@ _ALLOWED_SCHEMES = ("http", "https")
 # Version prefix of on-disk cache filenames. Bump it whenever the key scheme
 # changes so entries written under an older scheme can never be served.
 _CACHE_KEY_VERSION = "v2"
+# How long after a request's end date before its answer is final and may be
+# cached. The cache never expires, and ESIOS keeps adding hours and corrections
+# for recent days, so a range that ended more recently (or has no end) is
+# always fetched again.
+_SETTLE = pd.Timedelta(days=7)
 
 # Sent by every session the client creates. A caller's ``session=`` is used as
 # passed, its headers untouched.
@@ -193,7 +198,9 @@ class EsiosClient:
             a request is actually made.
         base_url (str): API root, overridable for testing.
         cache_dir (str | os.PathLike[str] | None): If given, raw JSON responses
-            are cached there for reproducibility.
+            are cached there for reproducibility. A request that ends less
+            than a week ago, or has no end date, is always fetched again,
+            since its data can still change.
         timeout (float): Socket timeout per request, in seconds.
         max_retries (int): Retries for HTTP 429/5xx answers and network errors.
         retry_backoff (float): Base of the exponential backoff between retries.
@@ -581,10 +588,7 @@ class EsiosClient:
         params.update(extra)
 
         path = f"/indicators/{indicator_id}"
-        # The key covers the path and all query parameters (see _cache_key).
-        cache_key = (
-            _cache_key(f"ind_{indicator_id}", path, params) if self.cache_dir else None
-        )
+        cache_key = self._settled_cache_key(indicator_id, path, params)
         ind: dict[str, Any] = self.raw(path, params, cache_key=cache_key).get(
             "indicator", {}
         )
@@ -607,6 +611,47 @@ class EsiosClient:
         frame.attrs["indicator_id"] = indicator_id
         frame.attrs["name"] = ind.get("name")
         return as_polars_frame(frame) if as_polars else frame
+
+    def _settled_cache_key(
+        self, indicator_id: int | str, path: str, params: dict[str, Any]
+    ) -> str | None:
+        """
+        Return the cache key for an indicator request, or ``None`` not to cache.
+
+        The cache never expires, so it only holds requests whose ``end_date``
+        is at least :data:`_SETTLE` in the past: the answer for a more recent
+        range (or one with no end) can still grow, and caching it would serve
+        that first, incomplete answer forever. A naive end date is read as UTC,
+        which errs towards fetching again. An entry written before its range
+        had settled (by an older version of this package) is removed, so it is
+        fetched again.
+
+        Args:
+            indicator_id (int | str): Numeric ESIOS indicator id.
+            path (str): The API path, e.g. ``"/indicators/44"``.
+            params (dict[str, Any]): The query parameters of the request.
+
+        Returns:
+            str | None: The cache file stem, or ``None`` when the client has no
+            ``cache_dir`` or the range is too recent to cache.
+        """
+        if not self.cache_dir:
+            return None
+        # The key covers the path and all query parameters (see _cache_key).
+        key = _cache_key(f"ind_{indicator_id}", path, params)
+        end = pd.to_datetime(str(params.get("end_date")), utc=True, errors="coerce")
+        if pd.isna(end):
+            _log.debug("Not cached, the request has no usable end date: %s", key)
+            return None
+        settled = (end + _SETTLE).timestamp()
+        if time.time() < settled:
+            _log.debug("Not cached, the range ended too recently: %s", key)
+            return None
+        cache_file = self.cache_dir / f"{key}.json"
+        if cache_file.exists() and cache_file.stat().st_mtime < settled:
+            _log.debug("Cache entry saved while recent, ignored: %s", cache_file.name)
+            cache_file.unlink()
+        return key
 
     # -- files and incremental updates -------------------------------------
     def _frame(self, indicator_id: int | str, **kwargs: Any) -> pd.DataFrame:

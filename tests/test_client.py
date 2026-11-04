@@ -247,20 +247,21 @@ def test_cache_key_ignores_param_and_list_order(
     """Equivalent requests share an entry whatever the param or list order."""
     fake = _install(_named("first"), _named("second"))
     client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    end = "2024-01-31"  # long past, so the answers are cached
     one = client.indicator(
-        44, geo_ids=[8741, 8742], locale="en", tz="UTC", as_dataframe=False
+        44, geo_ids=[8741, 8742], locale="en", tz="UTC", end=end, as_dataframe=False
     )
     two = client.indicator(
-        44, tz="UTC", geo_ids=(8742, 8741), locale="en", as_dataframe=False
+        44, tz="UTC", end=end, geo_ids=(8742, 8741), locale="en", as_dataframe=False
     )
     three = client.indicator(
-        44, geo_ids={"8742", "8741"}, tz="UTC", locale="en", as_dataframe=False
+        44, geo_ids={"8742", "8741"}, end=end, tz="UTC", locale="en", as_dataframe=False
     )
     assert one["name"] == two["name"] == three["name"] == "first"
     assert len(fake.requests) == 1
     # A scalar is sent exactly like a one-element list, so it shares the entry.
-    client.indicator(44, geo_ids=8741, as_dataframe=False)
-    client.indicator(44, geo_ids=[8741], as_dataframe=False)
+    client.indicator(44, geo_ids=8741, end=end, as_dataframe=False)
+    client.indicator(44, geo_ids=[8741], end=end, as_dataframe=False)
     assert len(fake.requests) == 2
 
 
@@ -271,13 +272,14 @@ def test_cache_key_never_contains_the_token(
     token = "s3cr3t-token-value-that-must-not-leak"
     _install(INDICATOR_PAYLOAD)
     client = EsiosClient(token=token, throttle=0, cache_dir=tmp_path)
-    client.indicator(44, start="2024-01-01", geo_ids=8741, locale="en")
+    window: dict[str, Any] = {"start": "2024-01-01", "end": "2024-01-31"}
+    client.indicator(44, **window, geo_ids=8741, locale="en")
     [cached] = tmp_path.glob("*.json")
     assert token not in cached.name
     assert token not in cached.read_text(encoding="utf-8")
     # The key depends only on path and params, so another token reuses it.
     other = EsiosClient(token="another-token-entirely", throttle=0, cache_dir=tmp_path)
-    other.indicator(44, start="2024-01-01", geo_ids=8741, locale="en")
+    other.indicator(44, **window, geo_ids=8741, locale="en")
     assert list(tmp_path.glob("*.json")) == [cached]
 
 
@@ -292,6 +294,43 @@ def test_old_cache_entries_are_not_served(
     ind = client.indicator(44, start="2024-01-01", end="2024-01-31", as_dataframe=False)
     assert ind["name"] == "fresh"
     assert len(fake.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "end_days", [-3, 2, None], ids=["ended-lately", "ends-ahead", "no-end"]
+)
+def test_recent_range_is_fetched_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, end_days: int | None
+) -> None:
+    """A range that has not settled is never cached, so new hours arrive."""
+    fake = _install(_named("first"), _named("second"))
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    today = pd.Timestamp.now(tz="UTC").floor("D").tz_localize(None)
+    window: dict[str, Any] = {"start": str((today - pd.Timedelta(days=5)).date())}
+    if end_days is not None:
+        window["end"] = str((today + pd.Timedelta(days=end_days)).date())
+    one = client.indicator(44, **window, as_dataframe=False)
+    two = client.indicator(44, **window, as_dataframe=False)
+    assert (one["name"], two["name"]) == ("first", "second")
+    assert len(fake.requests) == 2
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_cache_entry_saved_before_the_range_settled_is_refetched(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An entry written while its range was recent is replaced, then served."""
+    fake = _install(_named("stale"), _named("final"), _named("never"))
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    window: dict[str, Any] = {"start": "2024-01-01", "end": "2024-01-31"}
+    client.indicator(44, **window, as_dataframe=False)
+    [entry] = tmp_path.glob("*.json")
+    written = pd.Timestamp("2024-01-15T12:00Z").timestamp()  # mid-range
+    os.utime(entry, (written, written))
+    assert client.indicator(44, **window, as_dataframe=False)["name"] == "final"
+    assert entry.stat().st_mtime > written
+    assert client.indicator(44, **window, as_dataframe=False)["name"] == "final"
+    assert len(fake.requests) == 2
 
 
 def test_retries_then_succeeds(
@@ -1062,6 +1101,34 @@ def test_update_csv_cycle(
     _install(_payload(1.0))
     assert esios.update_csv(path, 44, tidy=tidy).empty
     assert len(pd.read_csv(path)) == 6
+
+
+def test_update_csv_empty_first_run_writes_no_blank_file(
+    monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path
+) -> None:
+    """An empty first fetch creates no file; the next fetch writes it whole."""
+    path = tmp_path / "ind.csv"
+    _install({"indicator": {"name": "n", "values": []}})
+    assert esios.update_csv(path, 44).empty
+    assert not path.exists()
+    _install(_payload(1.0))
+    assert len(esios.update_csv(path, 44)) == 2
+    assert len(pd.read_csv(path)) == 2
+
+
+@pytest.mark.parametrize(
+    "content", [b"", b"\n", b"\r\n"], ids=["zero-byte", "lf", "crlf"]
+)
+def test_update_csv_blank_stored_file_is_no_prior_extract(
+    monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path, content: bytes
+) -> None:
+    """A blank file (as older versions wrote) counts as no prior extract."""
+    path = tmp_path / "ind.csv"
+    path.write_bytes(content)
+    _install(_payload(1.0))
+    assert len(esios.new_observations(path, 44)) == 2
+    assert len(esios.update_csv(path, 44)) == 2
+    assert len(pd.read_csv(path)) == 2
 
 
 def test_new_observations(

@@ -99,7 +99,8 @@ Every request goes through {py:meth}`~pyesios.EsiosClient.raw`, which:
   at `WARNING`;
 - sleeps `throttle` seconds (default 0.4) after each successful request;
 - caches the decoded JSON on disk when `cache_dir` is given, for
-  reproducibility (no cache by default);
+  reproducibility (no cache by default; a request that ends less than a
+  week ago, or has no end date, is always fetched again);
 - applies `timeout` (default 90 seconds) to each request.
 
 ```python

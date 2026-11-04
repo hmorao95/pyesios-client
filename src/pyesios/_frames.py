@@ -220,21 +220,25 @@ def read_existing(
 
     A path is read as CSV with its key columns as strings (so codes such as
     ``0042`` or an id column with gaps keep their exact text); a missing file is
-    an empty extract. A DataFrame is copied, so the caller's frame is untouched.
+    an empty extract, and so is a blank or zero-byte file (older versions wrote
+    one when the first fetch was empty). A DataFrame is copied, so the caller's
+    frame is untouched.
 
     Args:
         existing (pd.DataFrame | str | Path): The prior extract or a CSV path.
         fresh (pd.DataFrame): The freshly fetched frame (sets the key columns).
 
     Returns:
-        pd.DataFrame: The prior extract; empty if the file does not exist.
+        pd.DataFrame: The prior extract; empty if the file does not exist or
+        has no header.
     """
     if isinstance(existing, pd.DataFrame):
         return existing.copy()
     path = Path(existing)
-    if not path.exists():
+    try:
+        header = pd.read_csv(path, nrows=0).columns
+    except (FileNotFoundError, pd.errors.EmptyDataError):
         return fresh.iloc[0:0].copy()
-    header = pd.read_csv(path, nrows=0).columns
     # Hashable keys: older pandas-stubs (Python 3.10) type the mapping that way.
     text_keys: dict[Hashable, type[str]] = {
         c: str for c in key_columns(fresh) if c in header
@@ -326,9 +330,11 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
     """
     Upsert ``fresh`` into the CSV at ``path`` and return the changed rows.
 
-    The first run writes ``fresh`` whole. Later runs keep stored rows absent
-    from ``fresh``, overwrite revised values, append new keys, sort and rewrite
-    the file. If nothing changed the file is left untouched.
+    The first run writes ``fresh`` whole, unless it has no columns at all (an
+    empty answer in the default shape), which would make a blank file; then no
+    file is written yet. Later runs keep stored rows absent from ``fresh``,
+    overwrite revised values, append new keys, sort and rewrite the file. If
+    nothing changed the file is left untouched.
 
     Args:
         path (str | Path): The CSV to create or update.
@@ -339,6 +345,9 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
     """
     path = Path(path)
     fresh = fresh.reset_index(drop=True)
+    if fresh.columns.empty and not path.exists():
+        _log.info("Nothing fetched; %s not created", path)
+        return fresh
     if not path.exists():
         fresh.to_csv(path, index=False)
         _log.info("Created %s with %d rows", path, len(fresh))

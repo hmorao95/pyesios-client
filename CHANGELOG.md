@@ -19,6 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   a numeric key whether it reads `110` or `110.0` (a key column turns
   float when a fetch has a gap in it), so a revised row replaces the
   stored one instead of being added next to it.
+- With `cache_dir` set, the newest hours never arrived: the cache never
+  expires, so a repeated request (such as a daily `update_csv` run) kept
+  getting its first, incomplete answer. A request whose end date is less
+  than a week ago, in the future or missing is now always fetched again and
+  never cached. A cache entry that an earlier version saved while its range
+  was still recent is fetched again once. Older ranges stay cached as
+  before.
+- `update_csv` no longer writes a blank file when the first fetch returns
+  no values (every later run then failed with `EmptyDataError`); the file
+  is created on the first run that has data. A blank or zero-byte stored
+  CSV, such as one left by an earlier version, now counts as no prior
+  extract in `update_csv` and `new_observations`.
 
 ## [0.3.1] - 2026-11-03
 
