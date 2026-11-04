@@ -1,6 +1,6 @@
 [project]
 name = "esios-api"
-version = "0.3.1"
+version = "0.3.2"
 description = "A small, friendly Python client for the ESIOS API (Red Eléctrica de España)."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -19,7 +19,7 @@ dependencies = [
     "pyarrow>=15.0",
     "requests>=2.34.2",
     # Shared plumbing (logging, redaction, CLI helpers, frames), by tag.
-    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.2.5",
+    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.2.6",
 ]
 
 [project.urls]

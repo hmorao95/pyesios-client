@@ -7,18 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-11-04
+
+### Changed
+
+- wrapkit is now pinned at v0.2.6 (was v0.2.1). Its fixes since then are in
+  parts this package does not use, so nothing changes here.
+
 ### Fixed
 
-- wrapkit is now pinned at v0.2.4 (was v0.2.1). Incremental updates keep
-  codes such as `"NA"` as text when they read back the stored CSV (they
-  were read as missing, so those rows turned into duplicates), and no
-  longer crash when a compared column goes between missing and a value. A
-  cache entry left half-written by a crash is re-fetched instead of raising.
-  A zero-byte stored CSV now counts as no prior extract.
-- wrapkit is now pinned at v0.2.5 (was v0.2.4). Incremental updates match
-  a numeric key whether it reads `110` or `110.0` (a key column turns
-  float when a fetch has a gap in it), so a revised row replaces the
-  stored one instead of being added next to it.
 - With `cache_dir` set, the newest hours never arrived: the cache never
   expires, so a repeated request (such as a daily `update_csv` run) kept
   getting its first, incomplete answer. A request whose end date is less
@@ -183,7 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and network errors, and a throttle between requests.
 - `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
 
-[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/hmorao95/esios-api/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/hmorao95/esios-api/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hmorao95/esios-api/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/hmorao95/esios-api/releases/tag/v0.2.0
