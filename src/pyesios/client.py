@@ -18,7 +18,7 @@ import re
 import time
 import urllib.parse
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, overload
+from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
 
 import pandas as pd
 import requests
@@ -184,6 +184,60 @@ def _fmt(value: str | date, *, end_of_day: bool) -> str:
     return text
 
 
+def _clean_token(token: str | None) -> str | None:
+    """
+    Strip a token's surrounding whitespace and refuse control characters.
+
+    A token read from a ``.env`` file saved with Windows line endings ends in a
+    carriage return; sent as is, ``requests`` rejects the header with an error
+    that quotes its value, token included. Surrounding whitespace is dropped, and a
+    control character left inside is an error that does not show the token.
+
+    Args:
+        token (str | None): The token as given or read from the environment.
+
+    Returns:
+        str | None: The stripped token, or ``None`` if it is missing or blank.
+
+    Raises:
+        ValueError: If the stripped token still holds a control character.
+    """
+    if token is None:
+        return None
+    token = token.strip()
+    if not token.isprintable():
+        msg = "The ESIOS token contains a control character (such as a line break); check ESIOS_TOKEN."
+        raise ValueError(msg)
+    return token or None
+
+
+def _raise_request_error(exc: requests.RequestException, token: str | None) -> NoReturn:
+    """
+    Raise a non-transient ``requests`` error as EsiosError, without the token.
+
+    An ``InvalidHeader`` quotes the header value, which can be the token, so
+    for it (and for any error whose text holds the token) the message names
+    only the exception type and keeps no link to the original. Any other error
+    keeps its text and is chained as the cause. Call it outside the ``except``
+    block that caught ``exc``, or the new error links back to it.
+
+    Args:
+        exc (requests.RequestException): The error ``requests`` raised.
+        token (str | None): The client's token.
+
+    Raises:
+        EsiosError: Always.
+    """
+    detail = str(exc)
+    if isinstance(exc, requests.exceptions.InvalidHeader) or (
+        token and token in detail
+    ):
+        msg = f"ESIOS request failed ({type(exc).__name__}); check the token and the session settings."
+        raise EsiosError(msg)
+    msg = f"ESIOS request failed: {detail}"
+    raise EsiosError(msg) from exc
+
+
 class EsiosClient:
     """
     Client for the ESIOS API.
@@ -211,7 +265,8 @@ class EsiosClient:
             the package User-Agent.
 
     Raises:
-        ValueError: If ``base_url`` is not an ``http`` or ``https`` URL.
+        ValueError: If ``base_url`` is not an ``http`` or ``https`` URL, or the
+            token holds a control character inside it.
     """
 
     def __init__(
@@ -230,9 +285,10 @@ class EsiosClient:
         Store the settings; see the class docstring for the arguments.
 
         Raises:
-            ValueError: If ``base_url`` is not an ``http`` or ``https`` URL.
+            ValueError: If ``base_url`` is not an ``http`` or ``https`` URL, or
+                the token holds a control character inside it.
         """
-        self._token = token or os.environ.get("ESIOS_TOKEN")
+        self._token = _clean_token(token or os.environ.get("ESIOS_TOKEN"))
         _register_secret(self._token)
         self.base_url = base_url.rstrip("/")
         # Only web URLs: fail early with a clear message for anything else.
@@ -337,6 +393,31 @@ class EsiosClient:
         )
         time.sleep(delay)
 
+    def _send(self, url: str, headers: dict[str, str]) -> requests.Response:
+        """
+        Send one GET through the session, wrapping non-transient errors.
+
+        A transient network error propagates as is, for the retry loop in
+        :meth:`_get`; any other ``requests`` error becomes an EsiosError (see
+        :func:`_raise_request_error`).
+
+        Args:
+            url (str): The full request URL, query string included.
+            headers (dict[str, str]): Per-request headers (token, ``Accept``).
+
+        Returns:
+            requests.Response: The response, whatever its status.
+        """
+        try:
+            return self.session.get(url, headers=headers, timeout=self.timeout)
+        except _NETWORK_ERRORS:
+            raise
+        except requests.RequestException as exc:
+            failure = exc
+        # Raised here, outside the ``except`` block, so that an error that must
+        # not quote ``failure`` keeps no link back to it.
+        _raise_request_error(failure, self._token)
+
     def _get(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
         """
         GET a URL, retrying transient failures with exponential backoff.
@@ -364,15 +445,12 @@ class EsiosClient:
             # Retrying needs the try inside the loop; the overhead is irrelevant
             # next to a network round trip.
             try:
-                resp = self.session.get(url, headers=headers, timeout=self.timeout)
+                resp = self._send(url, headers)
             except _NETWORK_ERRORS as exc:
                 if attempt < self.max_retries:
                     self._backoff(attempt, f"Network error: {exc}")
                     last = exc
                     continue
-                msg = f"ESIOS request failed: {exc}"
-                raise EsiosError(msg) from exc
-            except requests.RequestException as exc:
                 msg = f"ESIOS request failed: {exc}"
                 raise EsiosError(msg) from exc
             status = resp.status_code

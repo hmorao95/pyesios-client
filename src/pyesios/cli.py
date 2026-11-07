@@ -337,7 +337,14 @@ class _Cli:
 
         Returns:
             str: The response as indented JSON.
+
+        Raises:
+            ValueError: If ``params`` is not a JSON object (fire passes text it
+                cannot parse as a plain string).
         """
+        if params is not None and not isinstance(params, dict):
+            msg = f'--params must be a JSON object such as \'{{"time_trunc": "day"}}\', got {params!r}'
+            raise ValueError(msg)
         return json.dumps(self._client.raw(path, params), indent=2, ensure_ascii=False)
 
 

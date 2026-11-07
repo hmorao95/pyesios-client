@@ -489,6 +489,43 @@ def test_other_request_errors_are_not_retried(no_sleep: list[float]) -> None:
     assert no_sleep == []
 
 
+def test_token_is_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A token read from a CRLF ``.env`` file loses its line ending."""
+    monkeypatch.setenv("ESIOS_TOKEN", " fake-token-1234\r\n")
+    client = EsiosClient()
+    assert client._token == "fake-token-1234"
+    fake = _install(CATALOG_PAYLOAD)
+    client.indicators()
+    assert fake.requests[0].headers["x-api-key"] == "fake-token-1234"
+    monkeypatch.setenv("ESIOS_TOKEN", " \r\n")
+    assert EsiosClient()._token is None
+
+
+def test_token_with_inner_control_character_is_rejected() -> None:
+    """A line break inside the token is a ValueError that does not show it."""
+    with pytest.raises(ValueError, match="control character") as info:
+        EsiosClient(token="fake-token\r\n1234")
+    assert "fake-token" not in str(info.value)
+
+
+def test_invalid_header_error_does_not_quote_the_token(
+    no_sleep: list[float],
+) -> None:
+    """A request error quoting a header keeps neither its text nor a link to it."""
+    secret = "fake-token-1234"
+    _install(requests.exceptions.InvalidHeader(f"Invalid header value {secret!r}"))
+    with pytest.raises(EsiosError, match="InvalidHeader") as info:
+        EsiosClient(token=secret).indicators()
+    assert secret not in str(info.value)
+    assert info.value.__cause__ is None
+    assert info.value.__context__ is None
+    # Any other request error whose text holds the token is treated the same.
+    _install(requests.exceptions.InvalidURL(f"bad url ?key={secret}"))
+    with pytest.raises(EsiosError, match="InvalidURL") as info:
+        EsiosClient(token=secret).indicators()
+    assert secret not in str(info.value)
+
+
 def test_http_error_message_names_the_url(no_sleep: list[float]) -> None:
     """A final HTTP error keeps the old message: status and the request URL."""
     _install(_Status(404, "not found"))
@@ -545,6 +582,17 @@ def test_cli_indicator_and_raw(
         ]
         == "Combined cycle PVP"
     )
+
+
+@pytest.mark.parametrize("params", ["time_trunc=day", "[1,2]"])
+def test_cli_raw_rejects_params_that_are_not_an_object(
+    cli: esios_cli._Cli, params: str
+) -> None:
+    """``raw --params`` that fire cannot read as a dict is a clear ValueError."""
+    fake = _install(INDICATOR_PAYLOAD)
+    with pytest.raises(ValueError, match="--params must be a JSON object"):
+        fire.Fire(cli, command=["raw", "/indicators/44", "--params", params])
+    assert fake.requests == []
 
 
 def test_cli_indicator_bare_year(

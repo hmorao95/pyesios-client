@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- A token with a trailing line break (for example from a `.env` file saved
+  with Windows line endings) made every request fail with an error that
+  quoted the header value, token included, and the CLI printed and logged
+  it. The token is now stripped of surrounding whitespace; one with a
+  control character inside is refused with a `ValueError` that does not show
+  it. A request error whose text could quote the token (an `InvalidHeader`,
+  or any whose text contains it) now becomes an `EsiosError` naming only the
+  error type, with no link back to the original exception.
+- `pyesios raw --params` with text that is not a JSON object (such as
+  `time_trunc=day`) crashed with a `TypeError` traceback. It is now a
+  one-line `Error: --params must be a JSON object ...`.
+
 ## [0.3.2] - 2026-11-04
 
 ### Changed
