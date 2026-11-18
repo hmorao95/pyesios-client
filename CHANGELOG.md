@@ -21,6 +21,26 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   `time_trunc=day`) crashed with a `TypeError` traceback. It is now a
   one-line `Error: --params must be a JSON object ...`.
 
+### Security
+
+- wrapkit is now pinned at
+  [v0.2.9](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.9) (was
+  v0.2.6), which brings these fixes:
+  - The token filter now also sits on the `urllib3.connection`,
+    `urllib3.poolmanager` and `httpcore` loggers. urllib3 logs the full
+    request URL there when a response's headers fail to parse, and httpcore
+    logs response headers. The token travels in a header, not in the URL, so
+    this widens the safety net; nothing that was logged before changes.
+  - The CLI's one-line `Error:` message is masked by wrapkit too. pyesios
+    already keeps the token out of its error messages, so this is a second
+    layer; the output is unchanged.
+  - Also from v0.2.8:
+    - With `--log-file`, the traceback of a failed command now has the token
+      masked as the log lines do. pyesios already keeps the token out of its
+      errors, so this too is a second layer.
+    - `--out ./data.csv` now writes to the current directory, as a path with
+      a folder should; it used to land in `outputs/data.csv`.
+
 ## [0.3.2] - 2026-11-04
 
 ### Changed

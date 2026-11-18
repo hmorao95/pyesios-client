@@ -19,7 +19,7 @@ dependencies = [
     "pyarrow>=15.0",
     "requests>=2.34.2",
     # Shared plumbing (logging, redaction, CLI helpers, frames), by tag.
-    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.2.6",
+    "wrapkit @ git+https://github.com/hmorao95/wrapkit@v0.2.9",
 ]
 
 [project.urls]
