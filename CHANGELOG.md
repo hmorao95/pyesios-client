@@ -7,6 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Security
+
+- With `cache_dir` set, the JSON cache wrote each answer straight to its
+  entry name (`<key>.json`) once the request came back, so a hard link or
+  symlink someone else put there (while the request was in flight, or a
+  symlink to a file that did not exist yet) was written through, to
+  whatever file it pointed at. Reads followed a symlink at that name, and
+  opened a FIFO or directory there. An answer is now written to a new temp
+  file in the cache directory, created exclusively under a random name,
+  which then replaces the entry: the write never goes through an existing
+  file or link, two writes of one entry never share a file, and a failed or
+  interrupted write leaves neither a partial entry nor a temp file. A cache
+  entry that is not a regular file is ignored and replaced without being
+  opened, and one whose modification time is in the future counts as
+  expired and is fetched again. On POSIX, cache files are now created
+  owner-only (`0600`); they used to follow the umask. File names and
+  contents are unchanged.
+
 ## [0.3.3] - 2026-11-18
 
 ### Fixed

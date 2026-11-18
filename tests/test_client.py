@@ -15,7 +15,9 @@ import logging
 import os
 import re
 import runpy
+import stat
 import sys
+import time
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -330,6 +332,220 @@ def test_cache_entry_saved_before_the_range_settled_is_refetched(
     assert client.indicator(44, **window, as_dataframe=False)["name"] == "final"
     assert entry.stat().st_mtime > written
     assert client.indicator(44, **window, as_dataframe=False)["name"] == "final"
+    assert len(fake.requests) == 2
+
+
+def _temp_files(directory: Path) -> list[str]:
+    """List the names of the ``*.tmp`` files in ``directory``, sorted."""
+    return sorted(p.name for p in directory.iterdir() if p.suffix == ".tmp")
+
+
+def _link_or_skip(kind: str, link: Path, target: Path) -> None:
+    """
+    Create a hard or symbolic link, or skip the test where the OS refuses.
+
+    Creating a symlink on Windows needs a privilege (or Developer Mode); a hard
+    link does not.
+    """
+    try:
+        if kind == "hard":
+            link.hardlink_to(target)
+        else:
+            link.symlink_to(target)
+    except (OSError, NotImplementedError) as exc:
+        pytest.skip(f"cannot create a {kind} link here: {exc}")
+
+
+@pytest.mark.parametrize("kind", ["hard", "symbolic"])
+def test_cache_write_never_goes_through_a_planted_link(
+    tmp_path: Path, kind: str
+) -> None:
+    """A link planted at the entry name mid-request, and its target, stay as they were."""
+    directory = tmp_path / "cache"
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=directory)
+    entry = directory / "k.json"
+    canary = tmp_path / "canary.txt"
+    canary.write_text("CANARY", encoding="utf-8")
+    # Skip up front where this kind of link cannot be made at all.
+    probe = tmp_path / "probe"
+    _link_or_skip(kind, probe, canary)
+    probe.unlink()
+    fake = _install(_named("fresh"))
+
+    def _plant(request: requests.PreparedRequest) -> tuple[int, dict[str, str], str]:
+        """Plant the link while the request is in flight, then answer it."""
+        # The old writer opened this very name once the answer came back, so
+        # anyone who can write the directory could put a link there first.
+        _link_or_skip(kind, entry, canary)
+        return fake(request)
+
+    responses.reset()
+    responses.add_callback(responses.GET, re.compile(r"https?://.*"), callback=_plant)
+    assert client.raw("/x", cache_key="k")["indicator"]["name"] == "fresh"
+    assert canary.read_text(encoding="utf-8") == "CANARY"
+    assert stat.S_ISREG(entry.lstat().st_mode)
+    assert not entry.samefile(canary)
+    # The bytes on disk are what the old writer produced.
+    assert entry.read_bytes() == json.dumps(_named("fresh")).encode("utf-8")
+    assert _temp_files(directory) == []
+
+
+def test_cache_writes_never_share_a_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second write of the same entry, landing mid-write, uses its own temp file."""
+    _install(_named("first"), _named("second"))
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    real_replace = Path.replace
+    temps: list[Path] = []
+
+    def _replace(self: Path, target: Path) -> Path:
+        """Run a whole second request between the first one's write and its swap."""
+        temps.append(self)
+        if len(temps) == 1:
+            assert client.raw("/x", cache_key="k")["indicator"]["name"] == "second"
+        return real_replace(self, target)
+
+    monkeypatch.setattr("pathlib.Path.replace", _replace)
+    assert client.raw("/x", cache_key="k")["indicator"]["name"] == "first"
+    first, second = temps
+    assert first != second
+    for temp in temps:
+        assert temp.parent == tmp_path
+        assert temp.name.startswith("k.json.")
+        assert temp.name.endswith(".tmp")
+        assert temp.name != f"k.json.{os.getpid()}.tmp"
+    # Each write swapped in its own complete file, so the last swap wins.
+    assert json.loads((tmp_path / "k.json").read_text(encoding="utf-8")) == _named(
+        "first"
+    )
+    assert _temp_files(tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    "error", [OSError("disk full"), KeyboardInterrupt()], ids=["oserror", "interrupt"]
+)
+def test_failed_cache_write_leaves_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, error: BaseException
+) -> None:
+    """A write that fails at the swap raises and leaves neither entry nor temp file."""
+    _install(_named("fresh"))
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+
+    def _fail(*_a: object, **_k: object) -> None:
+        """Simulate the swap failing (disk full, interrupted process)."""
+        raise error
+
+    monkeypatch.setattr("pathlib.Path.replace", _fail)
+    with pytest.raises(type(error)):
+        client.raw("/x", cache_key="k")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_unencodable_answer_creates_no_cache_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An answer JSON cannot encode raises before any file is created."""
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    monkeypatch.setattr(client, "_get", lambda _url, _headers: {"values": {1, 2}})
+    with pytest.raises(TypeError, match="not JSON serializable"):
+        client.raw("/x", cache_key="k")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_cache_entry_is_owner_only(tmp_path: Path) -> None:
+    """On POSIX a cache entry is created readable and writable by its owner only."""
+    _install(_named("fresh"))
+    EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path).raw("/x", cache_key="k")
+    assert stat.S_IMODE((tmp_path / "k.json").stat().st_mode) == 0o600
+
+
+@pytest.mark.parametrize("target_kind", ["file", "dangling"])
+def test_symlinked_cache_entry_is_a_miss(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, target_kind: str
+) -> None:
+    """A symlink at the entry name is never followed: a miss, then replaced itself."""
+    directory = tmp_path / "cache"
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=directory)
+    entry = directory / "k.json"
+    target = tmp_path / "elsewhere.json"
+    planted = json.dumps(_named("planted"))
+    target_exists = target_kind == "file"
+    if target_exists:
+        target.write_text(planted, encoding="utf-8")
+    _link_or_skip("symbolic", entry, target)
+    fake = _install(_named("fresh"))
+    with caplog.at_level(logging.DEBUG, logger="pyesios"):
+        assert client.raw("/x", cache_key="k")["indicator"]["name"] == "fresh"
+    assert "Cache entry not a regular file, ignored: k.json" in caplog.text
+    assert len(fake.requests) == 1
+    assert not entry.is_symlink()
+    # The link's target is neither read, rewritten nor created.
+    if target_exists:
+        assert target.read_text(encoding="utf-8") == planted
+    else:
+        assert not target.exists()
+
+
+def test_cache_entry_that_is_not_a_file_is_never_opened(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A directory at the entry name is a miss, decided without opening it."""
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    entry = tmp_path / "k.json"
+    entry.mkdir()
+    fake = _install(_named("fresh"))
+
+    def _no_read(*_a: object, **_k: object) -> str:
+        """Fail the test if raw opens the entry."""
+        msg = "raw opened a cache entry that is not a regular file"
+        raise AssertionError(msg)
+
+    monkeypatch.setattr("pathlib.Path.read_text", _no_read)
+    # A miss, so the answer is fetched; swapping it in over a directory then
+    # fails as any failed cache write does (EISDIR on POSIX, access denied on
+    # Windows).
+    with (
+        caplog.at_level(logging.DEBUG, logger="pyesios"),
+        pytest.raises((IsADirectoryError, PermissionError)),
+    ):
+        client.raw("/x", cache_key="k")
+    assert "Cache entry not a regular file, ignored: k.json" in caplog.text
+    assert len(fake.requests) == 1
+    assert entry.is_dir()
+    assert _temp_files(tmp_path) == []
+
+
+def test_fifo_cache_entry_is_a_miss(tmp_path: Path) -> None:
+    """A FIFO at the entry name is a miss, and replaced, instead of blocking the read."""
+    if sys.platform == "win32":
+        pytest.skip("FIFOs are POSIX only")
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    entry = tmp_path / "k.json"
+    os.mkfifo(entry)
+    _install(_named("fresh"))
+    assert client.raw("/x", cache_key="k")["indicator"]["name"] == "fresh"
+    assert stat.S_ISREG(entry.lstat().st_mode)
+
+
+def test_cache_entry_dated_in_the_future_is_refetched(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """An entry whose time is ahead of the clock counts as expired, not fresh."""
+    fake = _install(_named("first"), _named("second"), _named("never"))
+    client = EsiosClient(token="dummy", throttle=0, cache_dir=tmp_path)
+    window: dict[str, Any] = {"start": "2024-01-01", "end": "2024-01-31"}
+    client.indicator(44, **window, as_dataframe=False)
+    [entry] = tmp_path.glob("*.json")
+    ahead = time.time() + 86_400
+    os.utime(entry, (ahead, ahead))
+    with caplog.at_level(logging.DEBUG, logger="pyesios"):
+        assert client.indicator(44, **window, as_dataframe=False)["name"] == "second"
+    assert f"Cache entry dated in the future, ignored: {entry.name}" in caplog.text
+    assert entry.stat().st_mtime <= time.time()
+    # The replacement is dated now, so it is served from then on.
+    assert client.indicator(44, **window, as_dataframe=False)["name"] == "second"
     assert len(fake.requests) == 2
 
 

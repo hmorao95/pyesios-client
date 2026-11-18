@@ -15,6 +15,8 @@ import hashlib
 import json
 import os
 import re
+import stat
+import tempfile
 import time
 import urllib.parse
 from pathlib import Path
@@ -125,6 +127,80 @@ def _cache_key(prefix: str, path: str, params: dict[str, Any]) -> str:
     blob = json.dumps([path, normalised], sort_keys=True, ensure_ascii=False)
     digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
     return f"{_CACHE_KEY_VERSION}_{prefix}_{digest}"
+
+
+def _read_cache(cache_file: Path) -> tuple[bool, dict[str, Any]]:
+    """
+    Look up the answer cached at ``cache_file``.
+
+    One ``lstat`` decides. A missing entry is a miss, and so is one that is not
+    a regular file (a symlink, FIFO or directory), which is never followed or
+    opened: :func:`_write_cache` only ever leaves a regular file there. The
+    cache never expires, but an entry whose modification time is in the future
+    counts as expired, since its age cannot be trusted; it is fetched again and
+    replaced.
+
+    Args:
+        cache_file (Path): The cache entry, ``<cache_dir>/<cache_key>.json``.
+
+    Returns:
+        tuple[bool, dict[str, Any]]: ``(True, answer)`` on a hit, otherwise
+        ``(False, {})``.
+    """
+    try:
+        # lstat, not stat: a symlink at the entry name is not followed.
+        info = cache_file.lstat()
+    except OSError:
+        return False, {}
+    if not stat.S_ISREG(info.st_mode):
+        # Anything else was put there by someone else. Reading it could follow
+        # a link out of the cache directory or block for good on a FIFO.
+        _log.debug("Cache entry not a regular file, ignored: %s", cache_file.name)
+        return False, {}
+    # The age comes from that same lstat. A negative one (a file time ahead of
+    # the clock) is not taken as fresh. Compared in whole nanoseconds: in float
+    # seconds, a file written a moment ago can look a hair ahead of the clock.
+    if info.st_mtime_ns > time.time_ns():
+        _log.debug("Cache entry dated in the future, ignored: %s", cache_file.name)
+        return False, {}
+    _log.debug("Cache hit: %s", cache_file.name)
+    cached: dict[str, Any] = json.loads(cache_file.read_text(encoding="utf-8"))
+    return True, cached
+
+
+def _write_cache(cache_file: Path, data: dict[str, Any]) -> None:
+    """
+    Store an answer at ``cache_file`` by swapping in a new temp file.
+
+    The answer is written to a temp file in the cache directory, which then
+    replaces the entry, so a reader never sees a half-written entry and a failed
+    write leaves none. The temp file is created exclusively, under a random name
+    and with mode ``0o600`` on POSIX (which the entry keeps), so it is never a
+    file or link someone else put there, nor the temp file of another write of
+    the same entry. On any failure the temp file is removed and the error
+    propagates.
+
+    Args:
+        cache_file (Path): The cache entry, ``<cache_dir>/<cache_key>.json``.
+        data (dict[str, Any]): The decoded JSON answer.
+    """
+    # Encode first: an answer JSON cannot encode raises before any file exists.
+    text = json.dumps(data)
+    # mkstemp opens with O_CREAT | O_EXCL (plus O_NOFOLLOW where the OS has it)
+    # and mode 0o600, drawing a new random name if one is taken.
+    fd, name = tempfile.mkstemp(
+        dir=cache_file.parent, prefix=f"{cache_file.name}.", suffix=".tmp"
+    )
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        # A rename replaces whatever sits at the entry name, a symlink or hard
+        # link included, without writing through it.
+        temp.replace(cache_file)
+    except BaseException:
+        temp.unlink(missing_ok=True)
+        raise
 
 
 def _period_bounds(text: str) -> tuple[str, str] | None:
@@ -343,6 +419,11 @@ class EsiosClient:
         """
         GET an arbitrary ESIOS path and return the decoded JSON ``dict``.
 
+        With a ``cache_key`` and a ``cache_dir``, a cached answer is returned
+        without a request. A cache entry that is not a regular file (a symlink,
+        say), or whose modification time is in the future, is ignored, and the
+        fresh answer replaces it.
+
         Args:
             path (str): The API path, e.g. ``"/indicators/884"``.
             params (dict[str, Any] | None): Query parameters; list values are
@@ -356,11 +437,8 @@ class EsiosClient:
         cache_file = None
         if self.cache_dir and cache_key:
             cache_file = self.cache_dir / f"{cache_key}.json"
-            if cache_file.exists():
-                _log.debug("Cache hit: %s", cache_file.name)
-                cached: dict[str, Any] = json.loads(
-                    cache_file.read_text(encoding="utf-8")
-                )
+            hit, cached = _read_cache(cache_file)
+            if hit:
                 return cached
         url = f"{self.base_url}{path}"
         # Encode the query here (not via requests' ``params=``) so the URL that
@@ -372,7 +450,7 @@ class EsiosClient:
         _log.debug("GET %s", url)
         data = self._get(url, headers)
         if cache_file is not None:
-            cache_file.write_text(json.dumps(data), encoding="utf-8")
+            _write_cache(cache_file, data)
         return data
 
     def _backoff(self, attempt: int, reason: str) -> None:
@@ -726,9 +804,16 @@ class EsiosClient:
             _log.debug("Not cached, the range ended too recently: %s", key)
             return None
         cache_file = self.cache_dir / f"{key}.json"
-        if cache_file.exists() and cache_file.stat().st_mtime < settled:
+        try:
+            # lstat, not stat: a symlink at the entry name is not followed.
+            info = cache_file.lstat()
+        except OSError:
+            return key
+        # Only a regular file is removed, judged by that same lstat's time;
+        # anything else is left for raw, which ignores and replaces it.
+        if stat.S_ISREG(info.st_mode) and info.st_mtime < settled:
             _log.debug("Cache entry saved while recent, ignored: %s", cache_file.name)
-            cache_file.unlink()
+            cache_file.unlink(missing_ok=True)
         return key
 
     # -- files and incremental updates -------------------------------------
