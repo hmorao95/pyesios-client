@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-11-18
+
 ### Fixed
 
 - A token with a trailing line break (for example from a `.env` file saved
@@ -214,7 +216,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and network errors, and a throttle between requests.
 - `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
 
-[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/hmorao95/esios-api/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/hmorao95/esios-api/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/hmorao95/esios-api/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/hmorao95/esios-api/compare/v0.2.0...v0.3.0
