@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- wrapkit is now pinned at
+  [v0.2.10](https://github.com/hmorao95/wrapkit/releases/tag/v0.2.10) (was
+  v0.2.9). Its only fix is to wrapkit's `DiskCache`, which this package does
+  not use (its JSON cache is its own and already treats an entry dated ahead
+  of the clock as expired), so nothing changes here.
+
 ## [0.3.4] - 2026-11-18
 
 ### Security
