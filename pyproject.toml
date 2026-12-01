@@ -38,7 +38,7 @@ polars = [
 
 [dependency-groups]
 dev = [
-    "ruff>=0.17.3",
+    "ruff>=0.17.6",
     "mypy>=2.4.1",
     "codespell>=2.2.6",
     "deptry>=0.16",
@@ -52,7 +52,7 @@ dev = [
 typing = [
     "pandas-stubs>=2.0",
     "polars[rtcompat]>=2.0.0",
-    "ty>=0.0.94",
+    "ty>=0.0.112",
     "types-requests>=2.33.0.20261030",
 ]
 docs = [
