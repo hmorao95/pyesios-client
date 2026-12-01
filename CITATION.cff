@@ -12,8 +12,8 @@ authors:
   - family-names: "Morão"
     given-names: "Hugo"
     email: "132693995+hmorao95@users.noreply.github.com"
-version: "0.3.4"
-date-released: "2026-11-18"
+version: "0.3.5"
+date-released: "2026-12-01"
 license: MIT
 repository-code: "https://github.com/hmorao95/esios-api"
 url: "https://github.com/hmorao95/esios-api"
