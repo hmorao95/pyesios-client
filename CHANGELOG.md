@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   not use (its JSON cache is its own and already treats an entry dated ahead
   of the clock as expired), so nothing changes here.
 
+### Fixed
+
+- With `time_trunc=None` (the indicator's own granularity), tidy dates of a
+  daily or longer indicator were converted to UTC like sub-daily data, so a
+  day starting at local midnight was dated 22:00 or 23:00 of the day before.
+  When every timestamp is a local midnight the local calendar date is now
+  kept, as with `time_trunc="day"`; sub-daily data still goes to UTC.
+
 ## [0.3.4] - 2026-11-18
 
 ### Security
@@ -52,11 +60,6 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - `pyesios raw --params` with text that is not a JSON object (such as
   `time_trunc=day`) crashed with a `TypeError` traceback. It is now a
   one-line `Error: --params must be a JSON object ...`.
-- With `time_trunc=None` (the indicator's own granularity), tidy dates of a
-  daily or longer indicator were converted to UTC like sub-daily data, so a
-  day starting at local midnight was dated 22:00 or 23:00 of the day before.
-  When every timestamp is a local midnight the local calendar date is now
-  kept, as with `time_trunc="day"`; sub-daily data still goes to UTC.
 
 ### Security
 
