@@ -694,7 +694,10 @@ class EsiosClient:
         UTC offset: for sub-daily data (``hour``, ...) ``date`` is the period
         start converted to **UTC, then tz-naive**; for ``day``, ``month`` and
         ``year`` it is the local (Spanish) calendar period start, so a month
-        is dated on its 1st rather than at 23:00 UTC the day before.
+        is dated on its 1st rather than at 23:00 UTC the day before. With
+        ``time_trunc=None`` (the indicator's own granularity) timestamps that
+        are all local midnights are read as calendar periods, others as
+        sub-daily.
 
         Args:
             indicator_id (int | str): Numeric ESIOS indicator id (e.g. ``884``
@@ -707,7 +710,7 @@ class EsiosClient:
                 whole day, and a year, quarter or month the whole period
                 (``"2005-06"`` runs through 2005-06-30).
             time_trunc (str | None): One of ``"hour"``, ``"day"``, ``"month"``,
-                ``"year"``.
+                ``"year"``, or ``None`` for the indicator's own granularity.
             geo_ids (int | str | Iterable[int | str] | None): An id or iterable
                 of ESIOS geo ids (e.g. ``8741`` for peninsular Spain). Omit for
                 the national series.

@@ -1259,6 +1259,29 @@ def test_indicator_tidy_daily_keeps_local_calendar_date(
     assert frame["geo_id"].isna().all()
 
 
+def test_indicator_tidy_native_granularity_follows_the_data(
+    monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
+) -> None:
+    """With time_trunc=None, local midnights keep their date; hours go to UTC."""
+    daily = {
+        "indicator": {
+            "values": [
+                {"datetime": "2024-06-01T00:00:00.000+02:00", "value": 1},
+                {"datetime": "2024-06-02T00:00:00.000+02:00", "value": 2},
+            ]
+        }
+    }
+    _install(daily)
+    frame = esios.indicator(1, time_trunc=None, tidy=True)
+    assert list(frame["date"]) == [
+        pd.Timestamp("2024-06-01"),
+        pd.Timestamp("2024-06-02"),
+    ]
+    _install(_payload(1.0, 2.0))
+    frame = esios.indicator(44, time_trunc=None, tidy=True)
+    assert frame["date"].iloc[0] == pd.Timestamp("2023-12-31 23:00")
+
+
 def test_indicator_tidy_empty(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:

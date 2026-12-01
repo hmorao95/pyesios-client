@@ -58,7 +58,9 @@ tidy = client.indicator(
 ESIOS timestamps carry a UTC offset. For sub-daily data (`hour`, ...) `date` is
 the period start converted to **UTC, then tz-naive**. For `day`, `month` and
 `year` it is the local (Spanish) calendar period start, so a month is dated on
-its 1st rather than 23:00 UTC the day before. The dimension columns are strings
+its 1st rather than 23:00 UTC the day before. With `time_trunc=None` (the
+indicator's own granularity) timestamps that are all local midnights are dated
+the same way; others count as sub-daily. The dimension columns are strings
 (codes: `"884"`, `"8741"`), `value` is float64 and `unit` is the indicator's
 `magnitud` (e.g. `€/MWh`), `<NA>` when ESIOS gives none.
 

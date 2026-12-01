@@ -105,6 +105,25 @@ CALENDAR_TRUNCS = frozenset({"day", "month", "year"})
 #: Length of ``YYYY-MM-DDTHH:MM:SS``, the wall-clock part of an ISO timestamp.
 _WALL_CLOCK_LENGTH = 19
 
+#: Where the ``HH:MM:SS`` time of day starts in an ISO timestamp.
+_TIME_OF_DAY_START = 11
+
+
+def _all_local_midnights(stamps: pd.Series) -> bool:
+    """
+    Tell whether every timestamp is a local midnight (time of day ``00:00:00``).
+
+    Args:
+        stamps (pd.Series): ISO 8601 timestamps with a UTC offset, as text.
+
+    Returns:
+        bool: True when there is at least one timestamp and all of them fall at
+        local midnight, as daily, monthly and yearly periods do.
+    """
+    present = stamps.dropna().astype(str)
+    times = present.str.slice(_TIME_OF_DAY_START, _WALL_CLOCK_LENGTH)
+    return not present.empty and bool((times == "00:00:00").all())
+
 
 def period_start(stamps: pd.Series, time_trunc: str | None) -> pd.Series:
     """
@@ -113,16 +132,22 @@ def period_start(stamps: pd.Series, time_trunc: str | None) -> pd.Series:
     Sub-daily data (``hour``, ``fifteen_minutes``, ...) is converted to UTC and
     the zone dropped. Daily, monthly and yearly data keeps the local wall-clock
     period start (the offset is dropped without converting), so a month is
-    dated on its 1st.
+    dated on its 1st. Without a ``time_trunc`` ESIOS answers at the
+    indicator's own granularity, so the data decides: timestamps that are all
+    local midnights are daily or longer periods and keep their local date;
+    anything else is sub-daily and goes to UTC.
 
     Args:
         stamps (pd.Series): ISO 8601 timestamps with a UTC offset, as text.
-        time_trunc (str | None): The granularity the data was requested at.
+        time_trunc (str | None): The granularity the data was requested at
+            (``None`` when none was requested).
 
     Returns:
         pd.Series: ``datetime64[ns]`` period starts; invalid values are NaT.
     """
-    if time_trunc in CALENDAR_TRUNCS:
+    if time_trunc in CALENDAR_TRUNCS or (
+        not time_trunc and _all_local_midnights(stamps)
+    ):
         wall = stamps.astype(str).str.slice(0, _WALL_CLOCK_LENGTH)
         return pd.to_datetime(wall, errors="coerce", format="%Y-%m-%dT%H:%M:%S")
     utc = pd.to_datetime(stamps, utc=True, errors="coerce")
