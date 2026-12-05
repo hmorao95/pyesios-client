@@ -291,7 +291,19 @@ If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
 > Morão, H. (2026). *esios-api* (version 0.3.5). https://github.com/hmorao95/esios-api
 
-## License
+## Data and terms
 
-MIT. The data are published by Red Eléctrica de España through ESIOS. This
-project is not affiliated with or endorsed by Red Eléctrica de España.
+The MIT License covers this code only, not the data. The data come from Red
+Eléctrica de España (REE) through e·sios (<https://www.esios.ree.es>), whose
+site links to REE's legal notice (<https://www.ree.es/es/aviso-legal>, read
+5 December 2026). Under section 5.1 you may view the content and keep a
+temporary private copy for personal use. Reproduction is allowed only for
+informational, non-commercial purposes, and only if you:
+
+- name Red Eléctrica clearly as the source of the data;
+- do not alter the data or distort their meaning;
+- state the date of the last update.
+
+Any other reproduction, transformation or distribution needs REE's express
+written authorisation. This repository ships no data. Not affiliated with or
+endorsed by Red Eléctrica de España.

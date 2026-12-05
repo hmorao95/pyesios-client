@@ -28,6 +28,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
   v0.2.10), for `RateLimit`, the shared `Throttle` and `RetryPolicy`'s
   `Retry-After` parsing.
+- README: the "License" section is now "Data and terms". The MIT License
+  covers the code only; the data are under REE's legal notice (informational,
+  non-commercial reproduction only, with REE named as the source, data
+  unaltered and the date of the last update stated; read 2026-12-05).
 
 ## [0.3.5] - 2026-12-01
 
