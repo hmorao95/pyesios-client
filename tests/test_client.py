@@ -16,6 +16,7 @@ import os
 import re
 import runpy
 import sys
+import tomllib
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -892,9 +893,8 @@ def test_main_writes_traceback_to_log_file(
 
 def test_version_matches_citation_and_readme() -> None:
     """pyproject, CITATION.cff, the README citation and __version__ agree."""
-    pyproject = (ROOT / "pyproject.toml").read_text("utf-8")
-    # tomllib is 3.11+; the first `version = "..."` line is the project's.
-    version = pyproject.split('version = "', 1)[1].split('"', 1)[0]
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
+    version = pyproject["project"]["version"]
     assert f'version: "{version}"' in (ROOT / "CITATION.cff").read_text("utf-8")
     assert f"(version {version})" in (ROOT / "README.md").read_text("utf-8")
     assert pyesios.__version__ == version

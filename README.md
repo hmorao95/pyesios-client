@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/hmorao95/esios-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/esios-api/actions/workflows/ci.yml)
 [![Docs](https://github.com/hmorao95/esios-api/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/esios-api/actions/workflows/docs.yml)
-[![Python](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/downloads/)
+[![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
@@ -32,7 +32,7 @@ technology, demand and more. This wrapper handles the API's details:
 
 ## Installation
 
-Requires Python 3.10 or later. Install from GitHub with
+Requires Python 3.12 or later. Install from GitHub with
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
@@ -288,7 +288,7 @@ Tests mock the HTTP layer, so they need neither a token nor network access.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *esios-api* (version 0.3.5). https://github.com/hmorao95/esios-api
+> Morão, H. (2026). *esios-api* (version 0.4.0). https://github.com/hmorao95/esios-api
 
 ## Data and terms
 

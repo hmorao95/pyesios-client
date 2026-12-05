@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- **Breaking:** Python 3.12 is now the minimum supported version (3.10
+  reached end of life in October 2026); 3.10 and 3.11 users keep the last
+  release that supports them. CI tests 3.12 and 3.13.
+- Lock refreshed; soupsieve 4.x (security fixes).
 - Requests now keep to one request per second, enforced by a shared
   `wrapkit.http.Throttle` built from the new `RATE_LIMIT` constant. ESIOS
   publishes no limit, so the rate is this client's choice; the README's new
