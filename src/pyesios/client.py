@@ -11,15 +11,11 @@ variable or passed to :class:`EsiosClient`; it is never written to disk.
 from __future__ import annotations
 
 import calendar
-import hashlib
 import json
 import os
 import re
-import stat
-import tempfile
 import time
 import urllib.parse
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
 
 import pandas as pd
@@ -40,6 +36,7 @@ from pyesios.exceptions import EsiosAuthError, EsiosError, EsiosHTTPError
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from datetime import date
+    from pathlib import Path
 
     import polars as pl
 
@@ -68,14 +65,6 @@ RATE_LIMIT = RateLimit(
 # in full up to ``max_retry_after`` (120 s); a longer one is not retried.
 _RETRY_AFTER = RetryPolicy()
 _ALLOWED_SCHEMES = ("http", "https")
-# Version prefix of on-disk cache filenames. Bump it whenever the key scheme
-# changes so entries written under an older scheme can never be served.
-_CACHE_KEY_VERSION = "v2"
-# How long after a request's end date before its answer is final and may be
-# cached. The cache never expires, and ESIOS keeps adding hours and corrections
-# for recent days, so a range that ended more recently (or has no end) is
-# always fetched again.
-_SETTLE = pd.Timedelta(days=7)
 
 # Sent by every session the client creates. A caller's ``session=`` is used as
 # passed, its headers untouched.
@@ -109,114 +98,6 @@ _log = package_logger("pyesios")
 # which log URLs at DEBUG, plus ``httpx``) as a safety net.
 _REDACT_FILTER = RedactFilter().install("pyesios")
 _register_secret = _REDACT_FILTER.register
-
-
-def _cache_key(prefix: str, path: str, params: dict[str, Any]) -> str:
-    """
-    Derive an on-disk cache file stem from the full request.
-
-    The key hashes the API path together with *every* query parameter, so two
-    requests that differ in any parameter (``geo_ids[]``, ``locale``, a time
-    of day, ...) never share a cache entry. Parameters are normalised the way
-    ``urlencode(..., doseq=True)`` sends them: values become strings, a scalar
-    equals a one-element list, and list values are sorted, so key order and
-    list order do not matter. The token travels in a header and is not part of
-    ``path`` or ``params``, so it never enters the key.
-
-    Args:
-        prefix (str): A readable stem, e.g. ``"ind_44"``.
-        path (str): The API path, e.g. ``"/indicators/44"``.
-        params (dict[str, Any]): The query parameters of the request.
-
-    Returns:
-        str: ``"<version>_<prefix>_<hash>"``, safe as a filename stem.
-    """
-    normalised = {
-        str(key): sorted(
-            str(v)
-            for v in (
-                value if isinstance(value, (list, tuple, set, frozenset)) else [value]
-            )
-        )
-        for key, value in params.items()
-    }
-    blob = json.dumps([path, normalised], sort_keys=True, ensure_ascii=False)
-    digest = hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
-    return f"{_CACHE_KEY_VERSION}_{prefix}_{digest}"
-
-
-def _read_cache(cache_file: Path) -> tuple[bool, dict[str, Any]]:
-    """
-    Look up the answer cached at ``cache_file``.
-
-    One ``lstat`` decides. A missing entry is a miss, and so is one that is not
-    a regular file (a symlink, FIFO or directory), which is never followed or
-    opened: :func:`_write_cache` only ever leaves a regular file there. The
-    cache never expires, but an entry whose modification time is in the future
-    counts as expired, since its age cannot be trusted; it is fetched again and
-    replaced.
-
-    Args:
-        cache_file (Path): The cache entry, ``<cache_dir>/<cache_key>.json``.
-
-    Returns:
-        tuple[bool, dict[str, Any]]: ``(True, answer)`` on a hit, otherwise
-        ``(False, {})``.
-    """
-    try:
-        # lstat, not stat: a symlink at the entry name is not followed.
-        info = cache_file.lstat()
-    except OSError:
-        return False, {}
-    if not stat.S_ISREG(info.st_mode):
-        # Anything else was put there by someone else. Reading it could follow
-        # a link out of the cache directory or block for good on a FIFO.
-        _log.debug("Cache entry not a regular file, ignored: %s", cache_file.name)
-        return False, {}
-    # The age comes from that same lstat. A negative one (a file time ahead of
-    # the clock) is not taken as fresh. Compared in whole nanoseconds: in float
-    # seconds, a file written a moment ago can look a hair ahead of the clock.
-    if info.st_mtime_ns > time.time_ns():
-        _log.debug("Cache entry dated in the future, ignored: %s", cache_file.name)
-        return False, {}
-    _log.debug("Cache hit: %s", cache_file.name)
-    cached: dict[str, Any] = json.loads(cache_file.read_text(encoding="utf-8"))
-    return True, cached
-
-
-def _write_cache(cache_file: Path, data: dict[str, Any]) -> None:
-    """
-    Store an answer at ``cache_file`` by swapping in a new temp file.
-
-    The answer is written to a temp file in the cache directory, which then
-    replaces the entry, so a reader never sees a half-written entry and a failed
-    write leaves none. The temp file is created exclusively, under a random name
-    and with mode ``0o600`` on POSIX (which the entry keeps), so it is never a
-    file or link someone else put there, nor the temp file of another write of
-    the same entry. On any failure the temp file is removed and the error
-    propagates.
-
-    Args:
-        cache_file (Path): The cache entry, ``<cache_dir>/<cache_key>.json``.
-        data (dict[str, Any]): The decoded JSON answer.
-    """
-    # Encode first: an answer JSON cannot encode raises before any file exists.
-    text = json.dumps(data)
-    # mkstemp opens with O_CREAT | O_EXCL (plus O_NOFOLLOW where the OS has it)
-    # and mode 0o600, drawing a new random name if one is taken.
-    fd, name = tempfile.mkstemp(
-        dir=cache_file.parent, prefix=f"{cache_file.name}.", suffix=".tmp"
-    )
-    temp = Path(name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as stream:
-            stream.write(text)
-        # A rename replaces whatever sits at the entry name, a symlink or hard
-        # link included, without writing through it.
-        temp.replace(cache_file)
-    except BaseException:
-        temp.unlink(missing_ok=True)
-        raise
 
 
 def _period_bounds(text: str) -> tuple[str, str] | None:
@@ -335,18 +216,14 @@ class EsiosClient:
     Client for the ESIOS API.
 
     Every request goes through :meth:`raw`, which adds the token header,
-    optionally caches the decoded JSON on disk, retries transient failures and
-    spaces requests to stay within :data:`RATE_LIMIT`.
+    retries transient failures and spaces requests to stay within
+    :data:`RATE_LIMIT`. Nothing is cached: every call asks the API.
 
     Args:
         token (str | None): The ESIOS API token. If omitted, the ``ESIOS_TOKEN``
             environment variable is used. A missing token is only an error when
             a request is actually made.
         base_url (str): API root, overridable for testing.
-        cache_dir (str | os.PathLike[str] | None): If given, raw JSON responses
-            are cached there for reproducibility. A request that ends less
-            than a week ago, or has no end date, is always fetched again,
-            since its data can still change.
         timeout (float): Socket timeout per request, in seconds.
         max_retries (int): Retries for HTTP 429/5xx answers and network errors.
         retry_backoff (float): Base of the exponential backoff between retries.
@@ -374,7 +251,6 @@ class EsiosClient:
         token: str | None = None,
         *,
         base_url: str = DEFAULT_BASE_URL,
-        cache_dir: str | os.PathLike[str] | None = None,
         timeout: float = 90,
         max_retries: int = 3,
         retry_backoff: float = 2.0,
@@ -395,9 +271,6 @@ class EsiosClient:
         if urllib.parse.urlsplit(self.base_url).scheme not in _ALLOWED_SCHEMES:
             msg = f"base_url must be an http(s) URL, got {base_url!r}"
             raise ValueError(msg)
-        self.cache_dir = Path(cache_dir).expanduser() if cache_dir else None
-        if self.cache_dir:
-            self.cache_dir.mkdir(parents=True, exist_ok=True)
         self.timeout = timeout
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
@@ -440,37 +313,18 @@ class EsiosClient:
             "Content-Type": "application/json",
         }
 
-    def raw(
-        self,
-        path: str,
-        params: dict[str, Any] | None = None,
-        *,
-        cache_key: str | None = None,
-    ) -> dict[str, Any]:
+    def raw(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """
         GET an arbitrary ESIOS path and return the decoded JSON ``dict``.
-
-        With a ``cache_key`` and a ``cache_dir``, a cached answer is returned
-        without a request. A cache entry that is not a regular file (a symlink,
-        say), or whose modification time is in the future, is ignored, and the
-        fresh answer replaces it.
 
         Args:
             path (str): The API path, e.g. ``"/indicators/884"``.
             params (dict[str, Any] | None): Query parameters; list values are
                 repeated (``doseq``).
-            cache_key (str | None): File stem for the on-disk cache; only used
-                when the client has a ``cache_dir``.
 
         Returns:
             dict[str, Any]: The decoded JSON response.
         """
-        cache_file = None
-        if self.cache_dir and cache_key:
-            cache_file = self.cache_dir / f"{cache_key}.json"
-            hit, cached = _read_cache(cache_file)
-            if hit:
-                return cached
         url = f"{self.base_url}{path}"
         # Encode the query here (not via requests' ``params=``) so the URL that
         # is sent, logged and named in errors is exactly ``urlencode(doseq)``.
@@ -479,10 +333,7 @@ class EsiosClient:
         headers = self._headers()
         # The URL carries no token (it travels in a header).
         _log.debug("GET %s", url)
-        data = self._get(url, headers)
-        if cache_file is not None:
-            _write_cache(cache_file, data)
-        return data
+        return self._get(url, headers)
 
     def _backoff(
         self, attempt: int, reason: str, retry_after: float | None = None
@@ -788,10 +639,7 @@ class EsiosClient:
         params.update(extra)
 
         path = f"/indicators/{indicator_id}"
-        cache_key = self._settled_cache_key(indicator_id, path, params)
-        ind: dict[str, Any] = self.raw(path, params, cache_key=cache_key).get(
-            "indicator", {}
-        )
+        ind: dict[str, Any] = self.raw(path, params).get("indicator", {})
         _log.info(
             "Fetched %d values for indicator %s",
             len(ind.get("values", [])),
@@ -811,54 +659,6 @@ class EsiosClient:
         frame.attrs["indicator_id"] = indicator_id
         frame.attrs["name"] = ind.get("name")
         return as_polars_frame(frame) if as_polars else frame
-
-    def _settled_cache_key(
-        self, indicator_id: int | str, path: str, params: dict[str, Any]
-    ) -> str | None:
-        """
-        Return the cache key for an indicator request, or ``None`` not to cache.
-
-        The cache never expires, so it only holds requests whose ``end_date``
-        is at least :data:`_SETTLE` in the past: the answer for a more recent
-        range (or one with no end) can still grow, and caching it would serve
-        that first, incomplete answer forever. A naive end date is read as UTC,
-        which errs towards fetching again. An entry written before its range
-        had settled (by an older version of this package) is removed, so it is
-        fetched again.
-
-        Args:
-            indicator_id (int | str): Numeric ESIOS indicator id.
-            path (str): The API path, e.g. ``"/indicators/44"``.
-            params (dict[str, Any]): The query parameters of the request.
-
-        Returns:
-            str | None: The cache file stem, or ``None`` when the client has no
-            ``cache_dir`` or the range is too recent to cache.
-        """
-        if not self.cache_dir:
-            return None
-        # The key covers the path and all query parameters (see _cache_key).
-        key = _cache_key(f"ind_{indicator_id}", path, params)
-        end = pd.to_datetime(str(params.get("end_date")), utc=True, errors="coerce")
-        if pd.isna(end):
-            _log.debug("Not cached, the request has no usable end date: %s", key)
-            return None
-        settled = (end + _SETTLE).timestamp()
-        if time.time() < settled:
-            _log.debug("Not cached, the range ended too recently: %s", key)
-            return None
-        cache_file = self.cache_dir / f"{key}.json"
-        try:
-            # lstat, not stat: a symlink at the entry name is not followed.
-            info = cache_file.lstat()
-        except OSError:
-            return key
-        # Only a regular file is removed, judged by that same lstat's time;
-        # anything else is left for raw, which ignores and replaces it.
-        if stat.S_ISREG(info.st_mode) and info.st_mtime < settled:
-            _log.debug("Cache entry saved while recent, ignored: %s", cache_file.name)
-            cache_file.unlink(missing_ok=True)
-        return key
 
     # -- files and incremental updates -------------------------------------
     def _frame(self, indicator_id: int | str, **kwargs: Any) -> pd.DataFrame:

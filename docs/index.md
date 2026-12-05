@@ -7,14 +7,13 @@ technical-restriction costs, generation programmes by technology, demand and
 more. The `pyesios` package searches the indicator catalog by name, fetches an
 indicator's time series into a [pandas](https://pandas.pydata.org/) DataFrame
 (with an opt-in tidy shape and polars output), writes Parquet, keeps a CSV
-current incrementally, retries transient failures, caches raw responses on disk,
-and ships a [python-fire](https://github.com/google/python-fire) command-line
+current incrementally, retries transient failures and ships a [python-fire](https://github.com/google/python-fire) command-line
 interface.
 
 ```python
 from pyesios import EsiosClient
 
-client = EsiosClient(cache_dir="~/.cache/esios")  # token from ESIOS_TOKEN
+client = EsiosClient()  # token from ESIOS_TOKEN
 client.search("restricciones")[["id", "name"]]
 client.indicator(884, start="2021-01-01", end="2025-12-31", time_trunc="month")
 ```

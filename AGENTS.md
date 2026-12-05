@@ -9,8 +9,8 @@ may find it useful too.
 ESIOS API of Red Eléctrica de España (the Spanish transmission system
 operator). It authenticates with a personal token, searches the indicator
 catalog and pulls indicator time series (prices, redispatch costs, generation
-programmes) into tidy pandas DataFrames, with retries, throttling, an optional
-on-disk JSON cache and a python-fire CLI. It mirrors the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
+programmes) into tidy pandas DataFrames, with retries, throttling and a
+python-fire CLI. It mirrors the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
 
 Layout:
 
@@ -30,8 +30,7 @@ filter, CLI logging, `main()` (via `wrapkit.cli.run`, which also pins a bare
 dtypes (`tidy_frame`) and the file writers. Fix shared bugs there, release a
 tag, then bump the pin here. These stay in the wrapper because their behaviour
 differs: the retry loop (its WARNING wording and `retry_backoff**attempt`
-delays), the pause-after-request throttle, the JSON cache and its versioned
-`_cache_key`, the User-Agent, the inclusive start/end handling (`_fmt`,
+delays), the pause-after-request throttle, the User-Agent, the inclusive start/end handling (`_fmt`,
 `_date_arg`), `period_start` (UTC for sub-daily data, local calendar start
 otherwise), the float-to-integer code fix in `finish_tidy`, the incremental
 helpers (tz-aware keys compared in UTC, typed keys, a shape-mismatch error)
@@ -94,15 +93,19 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   `EM`). Raise the pyesios types (`EsiosError`, `EsiosAuthError`,
   `EsiosHTTPError`) for API failures.
 - **HTTP**: every request goes through `EsiosClient.raw`, which builds the
-  URL and headers, uses the cache and calls `_get` (retries, backoff,
+  URL and headers and calls `_get` (retries, backoff,
   throttle, error mapping). It uses `requests`, through the client's
   `requests.Session` (`self.session`): one the client creates with the
   package User-Agent, or a caller's `session=` used exactly as passed. The
   retry loop is the wrapper's own (it logs the WARNING lines); do not mount a
   urllib3 `Retry` on the adapter. Catch `requests` exceptions, not `urllib`
   ones. `base_url` must be `http(s)`; keep that check.
+- **No cache**: the client keeps no disk cache of API answers (owner
+  decision, 2026-12-05: provider terms restrict storing their content), so
+  every call asks the API. Do not add one back; exports the user asks for
+  (`to_parquet`, `update_csv`, `--out`) are fine.
 - **Secrets**: the token travels only in the `x-api-key` header. It is never
-  logged, written to a file, put in a cache filename or in an error message;
+  logged, written to a file or put in an error message;
   `_REDACT_FILTER` (a `wrapkit.log.RedactFilter` on the `pyesios`,
   `urllib3.connectionpool`, `urllib3.util.retry` and `httpx` loggers, since
   urllib3 logs URLs at DEBUG) also masks it in log records as a safety net;

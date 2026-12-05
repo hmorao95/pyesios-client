@@ -13,8 +13,7 @@ Key reminders for this repo:
 - Branch, open a PR, squash-merge when CI is green.
 - Commit as the repository owner.
 - The ESIOS token is a secret: it comes only from `ESIOS_TOKEN` or `token=`.
-  Never log it, write it to a file, or put it in a cache filename or error
-  message.
+  Never log it, write it to a file, or put it in an error message.
 - Tests never hit the network: stub `urllib.request.urlopen`.
 - Releases bump the version in `pyproject.toml`, `CITATION.cff`, the README
   citation, `__version__` and `uv.lock` together.

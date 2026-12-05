@@ -116,12 +116,11 @@ class _Cli:
     a status line. A bare output filename is written into ``outputs/``.
 
     The constructor's parameters become global flags, accepted with any
-    command: ``--cache_dir``, ``--log-level`` and ``--log-file``.
+    command: ``--log-level`` and ``--log-file``.
     """
 
     def __init__(
         self,
-        cache_dir: str | None = None,
         log_level: str = "WARNING",
         log_file: str | None = None,
     ) -> None:
@@ -129,7 +128,6 @@ class _Cli:
         Set up CLI logging and the client; tests replace ``_client`` with a stub.
 
         Args:
-            cache_dir (str | None): Cache raw JSON responses in this folder.
             log_level (str): Console log threshold: ``DEBUG``, ``INFO``,
                 ``WARNING`` (default, quiet) or ``ERROR``. Log lines go to
                 stderr, so command output on stdout stays clean.
@@ -137,7 +135,7 @@ class _Cli:
                 this file. A bare filename is written into ``outputs/``.
         """
         _configure_logging(log_level, self._resolve_out(log_file) if log_file else None)
-        self._client = EsiosClient(cache_dir=cache_dir)
+        self._client = EsiosClient()
 
     @staticmethod
     def _resolve_out(path: str) -> str:

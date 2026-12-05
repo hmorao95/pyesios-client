@@ -27,7 +27,7 @@ technology, demand and more. This wrapper handles the API's details:
 - Retries HTTP 429/5xx answers and network errors with exponential backoff,
   honouring `Retry-After`, and keeps to one request per second (see
   [Request limits](#request-limits)).
-- Caches raw JSON responses on disk for reproducibility.
+- Caches nothing on disk: every call asks the API.
 - Keeps your token out of your code.
 
 ## Installation
@@ -67,7 +67,7 @@ The client reads the token from `ESIOS_TOKEN` (or a `token=` argument). It is
 ```python
 from pyesios import EsiosClient
 
-client = EsiosClient(cache_dir="~/.cache/esios")  # token from ESIOS_TOKEN
+client = EsiosClient()  # token from ESIOS_TOKEN
 
 # Find indicator ids by name
 client.search("restricciones")[["id", "name"]]
@@ -165,7 +165,7 @@ ESIOS publishes no request limit: its
 no robots.txt (read 5 December 2026). This client uses one request per second.
 
 - Every request, retries included, waits until at least one second has passed
-  since the previous one started. Cache hits do not wait. All clients for the
+  since the previous one started. All clients for the
   same host in one process share this spacing, threads included.
 - `throttle` sets the spacing in seconds. The default (`None`, or `0`) is the
   one second; a larger value slows down. A smaller value (faster than one
@@ -200,7 +200,6 @@ Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
 uv run pyesios search restricciones
 uv run pyesios indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
 uv run pyesios indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
-uv run pyesios --cache_dir ~/.cache/esios indicator 9 --start 2024-01-01 --end 2024-01-07
 uv run pyesios indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet
 uv run pyesios update-csv pvp.csv 44 --start 2024-01-01 --end 2024-12-31 --time_trunc day
 ```
@@ -215,8 +214,8 @@ writes JSON records, `.parquet` Parquet, anything else CSV. `--geo_ids` takes on
 ## Logging
 
 The library logs to the `pyesios` logger and stays silent until you attach a
-handler. Requests (the URL, which carries no token), HTTP status and timing,
-cache hits and throttle sleeps go out at `DEBUG`; retries at `WARNING`; one
+handler. Requests (the URL, which carries no token), HTTP status and timing
+and throttle sleeps go out at `DEBUG`; retries at `WARNING`; one
 summary line per fetch (and per file the CLI writes) at `INFO`. The token
 travels only in the `x-api-key` header and is never logged; as a safety net, a
 registered token that reaches the `pyesios`, `urllib3.connectionpool` or

@@ -5,8 +5,7 @@ abstract: >-
   A small, friendly Python client for the ESIOS API of Red Eléctrica de España,
   the Spanish transmission system operator: it searches the indicator catalog,
   fetches indicator time series (prices, redispatch costs, generation
-  programmes) as tidy pandas DataFrames and caches responses for
-  reproducibility.
+  programmes) as tidy pandas DataFrames.
 type: software
 authors:
   - family-names: "Morão"

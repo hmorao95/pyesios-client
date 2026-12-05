@@ -8,7 +8,7 @@ series with {py:meth}`~pyesios.EsiosClient.indicator`.
 ```python
 from pyesios import EsiosClient
 
-client = EsiosClient(cache_dir="~/.cache/esios")  # token from ESIOS_TOKEN
+client = EsiosClient()  # token from ESIOS_TOKEN
 
 # Find indicator ids by name
 client.search("restricciones")[["id", "name"]]
@@ -92,7 +92,7 @@ delta = client.new_observations("pvp.csv", 44, start="2024-06-01", end="2024-12-
 client.to_parquet("pvp.parquet", 44, start="2024-01-01", end="2024-12-31", tidy=True)
 ```
 
-## Retries, throttling and caching
+## Retries and throttling
 
 Every request goes through {py:meth}`~pyesios.EsiosClient.raw`, which:
 
@@ -104,13 +104,13 @@ Every request goes through {py:meth}`~pyesios.EsiosClient.raw`, which:
   smaller value raises `RateLimitError`; see "Request limits" below);
 - waits out a numeric `Retry-After` on a 429 or 503 in full, and does not
   retry when it is over 120 seconds;
-- caches the decoded JSON on disk when `cache_dir` is given, for
-  reproducibility (no cache by default; a request that ends less than a
-  week ago, or has no end date, is always fetched again);
 - applies `timeout` (default 90 seconds) to each request.
 
+Nothing is cached on disk: every call asks the API. Keep what you need with
+`to_parquet`, `update_csv` or the CLI's `--out`.
+
 ```python
-client = EsiosClient(cache_dir="~/.cache/esios", max_retries=5, throttle=2.0)
+client = EsiosClient(max_retries=5, throttle=2.0)
 ```
 
 ## Request limits
@@ -120,7 +120,7 @@ ESIOS publishes no request limit: its
 no robots.txt (read 5 December 2026). This client uses one request per second.
 
 - Every request, retries included, waits until at least one second has passed
-  since the previous one started. Cache hits do not wait. All clients for the
+  since the previous one started. All clients for the
   same host in one process share this spacing, threads included.
 - `throttle` sets the spacing in seconds. The default (`None`, or `0`) is the
   one second; a larger value slows down. A smaller value (faster than one
@@ -151,7 +151,6 @@ Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
 uv run pyesios search restricciones
 uv run pyesios indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
 uv run pyesios indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
-uv run pyesios --cache_dir ~/.cache/esios indicator 9 --start 2024-01-01 --end 2024-01-07
 uv run pyesios indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet
 uv run pyesios update-csv pvp.csv 44 --start 2024-01-01 --end 2024-12-31 --time_trunc day
 ```
@@ -166,8 +165,8 @@ one id or a list: `--geo_ids '[8741,8742]'`.
 ## Logging
 
 The library logs to the `pyesios` logger and stays silent until you attach a
-handler. Requests (the URL, which carries no token), HTTP status and timing,
-cache hits and throttle sleeps go out at `DEBUG`; retries at `WARNING`; one
+handler. Requests (the URL, which carries no token), HTTP status and timing
+and throttle sleeps go out at `DEBUG`; retries at `WARNING`; one
 summary line per fetch (and per file the CLI writes) at `INFO`. The token
 travels only in the `x-api-key` header and is never logged; as a safety net, a
 registered token that reaches the library's loggers is masked as `***`.

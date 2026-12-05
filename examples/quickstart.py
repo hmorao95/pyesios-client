@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pyesios import EsiosClient
 
-client = EsiosClient(cache_dir="~/.cache/esios")  # token read from ESIOS_TOKEN
+client = EsiosClient()  # token read from ESIOS_TOKEN
 
 # 1) Find indicator ids by name.
 print(client.search("restricciones")[["id", "name"]].head())

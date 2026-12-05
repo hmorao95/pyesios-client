@@ -33,6 +33,19 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   non-commercial reproduction only, with REE named as the source, data
   unaltered and the date of the last update stated; read 2026-12-05).
 
+### Removed
+
+- **Breaking:** the on-disk JSON cache is gone. `EsiosClient` no longer takes
+  `cache_dir` and has no `cache_dir` attribute, `EsiosClient.raw` no longer
+  takes `cache_key`, and the CLI's global `--cache_dir` flag is removed, with
+  the settle-window logic behind them. Every call now goes to the API; a
+  repeated call makes its request again, still paced at one request per
+  second (wrapkit's `Throttle`). Provider terms restrict storing their
+  content, so the wrapper keeps no copy of it on disk. Keep what you need
+  with `to_parquet`, `update_csv` or the CLI's `--out`. A folder you used as
+  `cache_dir` (for example `~/.cache/esios` from the old examples) is no
+  longer read and can be deleted by hand.
+
 ## [0.3.5] - 2026-12-01
 
 ### Changed
