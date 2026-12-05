@@ -25,7 +25,8 @@ technology, demand and more. This wrapper handles the API's details:
   and a year, quarter or month (`"2005"`, `"2005-Q2"`, `"2005-06"`) the whole
   period, so `end="2005-06"` runs through 2005-06-30 23:59:59.
 - Retries HTTP 429/5xx answers and network errors with exponential backoff,
-  and throttles between requests.
+  honouring `Retry-After`, and keeps to one request per second (see
+  [Request limits](#request-limits)).
 - Caches raw JSON responses on disk for reproducibility.
 - Keeps your token out of your code.
 
@@ -156,6 +157,30 @@ client.to_parquet("pvp.parquet", 44, start="2024-01-01", end="2024-12-31", tidy=
 | 44 | Combined-cycle generation, post-redispatch viable programme (PVP) |
 
 Run `client.search(...)` to discover the rest of the catalog.
+
+## Request limits
+
+ESIOS publishes no request limit: its
+[API documentation](https://api.esios.ree.es/) names none and the host serves
+no robots.txt (read 5 December 2026). This client uses one request per second.
+
+- Every request, retries included, waits until at least one second has passed
+  since the previous one started. Cache hits do not wait. All clients for the
+  same host in one process share this spacing, threads included.
+- `throttle` sets the spacing in seconds. The default (`None`, or `0`) is the
+  one second; a larger value slows down. A smaller value (faster than one
+  request per second) raises `RateLimitError` when the client is built. The
+  spacing cannot be turned off.
+- A 429 or 503 with a numeric `Retry-After` is retried only after that many
+  seconds, in full; a `Retry-After` over 120 seconds is not waited out and
+  the error is raised. There is no daily quota, so `QuotaExhausted` is never
+  raised.
+- Separate processes do not coordinate: two scripts running at once each send
+  up to one request per second.
+
+```python
+client = EsiosClient(throttle=2.0)  # one request every 2 s
+```
 
 ## Command line
 

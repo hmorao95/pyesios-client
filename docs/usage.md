@@ -99,15 +99,39 @@ Every request goes through {py:meth}`~pyesios.EsiosClient.raw`, which:
 - retries HTTP 429/5xx answers and network errors with exponential backoff
   (`max_retries`, default 3; `retry_backoff`, default 2.0), logging each retry
   at `WARNING`;
-- sleeps `throttle` seconds (default 0.4) after each successful request;
+- waits its turn before every attempt, retries included, so that requests
+  start at least `throttle` seconds apart (default and minimum 1 second; a
+  smaller value raises `RateLimitError`; see "Request limits" below);
+- waits out a numeric `Retry-After` on a 429 or 503 in full, and does not
+  retry when it is over 120 seconds;
 - caches the decoded JSON on disk when `cache_dir` is given, for
   reproducibility (no cache by default; a request that ends less than a
   week ago, or has no end date, is always fetched again);
 - applies `timeout` (default 90 seconds) to each request.
 
 ```python
-client = EsiosClient(cache_dir="~/.cache/esios", max_retries=5, throttle=1.0)
+client = EsiosClient(cache_dir="~/.cache/esios", max_retries=5, throttle=2.0)
 ```
+
+## Request limits
+
+ESIOS publishes no request limit: its
+[API documentation](https://api.esios.ree.es/) names none and the host serves
+no robots.txt (read 5 December 2026). This client uses one request per second.
+
+- Every request, retries included, waits until at least one second has passed
+  since the previous one started. Cache hits do not wait. All clients for the
+  same host in one process share this spacing, threads included.
+- `throttle` sets the spacing in seconds. The default (`None`, or `0`) is the
+  one second; a larger value slows down. A smaller value (faster than one
+  request per second) raises `RateLimitError` when the client is built. The
+  spacing cannot be turned off.
+- A 429 or 503 with a numeric `Retry-After` is retried only after that many
+  seconds, in full; a `Retry-After` over 120 seconds is not waited out and
+  the error is raised. There is no daily quota, so `QuotaExhausted` is never
+  raised.
+- Separate processes do not coordinate: two scripts running at once each send
+  up to one request per second.
 
 ## Command line
 

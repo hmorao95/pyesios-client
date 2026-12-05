@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
 
 import pandas as pd
 import requests
+from wrapkit.http import RateLimit, RetryPolicy, Throttle
 from wrapkit.log import RedactFilter, package_logger
 
 from pyesios._frames import as_polars as as_polars_frame
@@ -51,6 +52,21 @@ _ISO_DATE_LENGTH = 10  # len("YYYY-MM-DD")
 _HTTP_UNAUTHORIZED = 401
 _HTTP_BAD_REQUEST = 400
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+
+#: The request limit this client enforces. ESIOS publishes no limit (its API
+#: documentation names none and the host serves no robots.txt), so this is the
+#: client's own choice: one request per second, shared by every client in the
+#: process (see :class:`wrapkit.http.Throttle`).
+RATE_LIMIT = RateLimit(
+    requests_per_second=1.0,
+    source=(
+        "no published limit; client default (https://api.esios.ree.es/, "
+        "read 2026-12-05)"
+    ),
+)
+# Reads a numeric ``Retry-After`` on a 429 or 503. A wait it gives is honoured
+# in full up to ``max_retry_after`` (120 s); a longer one is not retried.
+_RETRY_AFTER = RetryPolicy()
 _ALLOWED_SCHEMES = ("http", "https")
 # Version prefix of on-disk cache filenames. Bump it whenever the key scheme
 # changes so entries written under an older scheme can never be served.
@@ -320,7 +336,7 @@ class EsiosClient:
 
     Every request goes through :meth:`raw`, which adds the token header,
     optionally caches the decoded JSON on disk, retries transient failures and
-    throttles between calls.
+    spaces requests to stay within :data:`RATE_LIMIT`.
 
     Args:
         token (str | None): The ESIOS API token. If omitted, the ``ESIOS_TOKEN``
@@ -334,7 +350,13 @@ class EsiosClient:
         timeout (float): Socket timeout per request, in seconds.
         max_retries (int): Retries for HTTP 429/5xx answers and network errors.
         retry_backoff (float): Base of the exponential backoff between retries.
-        throttle (float): Seconds to sleep after each successful request.
+            A numeric ``Retry-After`` on a 429 or 503 replaces it and is waited
+            out in full; one longer than 120 s ends the retries.
+        throttle (float | None): Minimum seconds between the starts of two
+            requests, retries included. ``None`` or ``0`` means the limit's own
+            spacing (1 s, see :data:`RATE_LIMIT`); a larger value slows down,
+            a smaller one raises ``wrapkit.http.RateLimitError``. The spacing
+            is shared by every client of the same host in the process.
         session (requests.Session | None): Optional pre-configured HTTP session
             (proxies, adapters, custom headers). It is used exactly as passed,
             its headers untouched; when omitted a new session is created with
@@ -343,6 +365,8 @@ class EsiosClient:
     Raises:
         ValueError: If ``base_url`` is not an ``http`` or ``https`` URL, or the
             token holds a control character inside it.
+        RateLimitError: If ``throttle`` asks for more than one request per
+            second (a ``ValueError`` subclass from ``wrapkit.http``).
     """
 
     def __init__(
@@ -354,7 +378,7 @@ class EsiosClient:
         timeout: float = 90,
         max_retries: int = 3,
         retry_backoff: float = 2.0,
-        throttle: float = 0.4,
+        throttle: float | None = None,
         session: requests.Session | None = None,
     ) -> None:
         """
@@ -378,6 +402,13 @@ class EsiosClient:
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
         self.throttle = throttle
+        # One budget per host, shared with every other client in the process.
+        self._throttle = Throttle(
+            1.0 / throttle if throttle else None,
+            _log,
+            limit=RATE_LIMIT,
+            key=urllib.parse.urlsplit(self.base_url).netloc,
+        )
         if session is None:
             session = requests.Session()
             # Assign rather than ``setdefault``: a fresh session already carries
@@ -453,15 +484,19 @@ class EsiosClient:
             _write_cache(cache_file, data)
         return data
 
-    def _backoff(self, attempt: int, reason: str) -> None:
+    def _backoff(
+        self, attempt: int, reason: str, retry_after: float | None = None
+    ) -> None:
         """
         Sleep before retry number ``attempt + 1``, logging why at WARNING.
 
         Args:
             attempt (int): The zero-based attempt that just failed.
             reason (str): What went wrong, e.g. ``HTTP 503``.
+            retry_after (float | None): The server's ``Retry-After`` in
+                seconds; when given it is the wait, in full.
         """
-        delay = self.retry_backoff**attempt
+        delay = self.retry_backoff**attempt if retry_after is None else retry_after
         _log.warning(
             "%s; retrying in %.1fs (attempt %d of %d)",
             reason,
@@ -501,7 +536,10 @@ class EsiosClient:
         GET a URL, retrying transient failures with exponential backoff.
 
         The retries are this loop's own (the session's adapter does not retry),
-        so each one is logged at WARNING by :meth:`_backoff`.
+        so each one is logged at WARNING by :meth:`_backoff`. Every attempt,
+        retries included, first waits its turn on the client's throttle. A
+        numeric ``Retry-After`` on a 429 or 503 sets the wait before the retry;
+        one longer than 120 s is not waited out and the error is raised.
 
         Args:
             url (str): The full request URL, query string included.
@@ -519,6 +557,7 @@ class EsiosClient:
         """
         last: Exception | None = None
         for attempt in range(self.max_retries + 1):
+            self._throttle.wait()
             started = time.monotonic()
             # Retrying needs the try inside the loop; the overhead is irrelevant
             # next to a network round trip.
@@ -538,15 +577,17 @@ class EsiosClient:
                     msg = "ESIOS rejected the token (HTTP 401)."
                     raise EsiosAuthError(msg)
                 msg = f"ESIOS returned HTTP {status} for {url}"
+                header = resp.headers.get("Retry-After")
+                if _RETRY_AFTER.gives_up(status, header):
+                    msg += f" and asks to retry after {header} s; not retrying"
+                    raise EsiosHTTPError(msg)
                 if status in _RETRYABLE_STATUS and attempt < self.max_retries:
-                    self._backoff(attempt, f"HTTP {status}")
+                    wait = _RETRY_AFTER.retry_after(status, header)
+                    self._backoff(attempt, f"HTTP {status}", wait)
                     last = EsiosHTTPError(msg)
                     continue
                 raise EsiosHTTPError(msg)
             payload: dict[str, Any] = json.loads(resp.content)
-            if self.throttle:
-                _log.debug("Throttling: sleeping %.3fs", self.throttle)
-                time.sleep(self.throttle)
             return payload
         msg = f"ESIOS request failed after retries: {last}"
         raise EsiosError(msg)

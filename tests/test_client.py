@@ -29,6 +29,7 @@ import pandas as pd
 import pytest
 import requests
 import responses
+from wrapkit import http as wrapkit_http
 
 import pyesios
 from pyesios import EsiosAuthError, EsiosClient, EsiosError, EsiosHTTPError
@@ -66,6 +67,7 @@ class _Status:
 
     code: int
     body: str = ""
+    headers: dict[str, str] | None = None
 
 
 Item = dict[str, Any] | _Status | Exception
@@ -96,7 +98,7 @@ class FakeApi:
         if isinstance(item, Exception):
             raise item
         if isinstance(item, _Status):
-            return item.code, {}, item.body
+            return item.code, dict(item.headers or {}), item.body
         return 200, {"Content-Type": "application/json"}, json.dumps(item)
 
     def timeout(self, index: int = 0) -> object:
@@ -112,6 +114,27 @@ def _offline() -> Iterator[None]:
     yield
     responses.stop()
     responses.reset()
+
+
+# The real ``Throttle.wait``, kept before ``throttle_waits`` replaces it.
+_REAL_WAIT = wrapkit_http.Throttle.wait
+
+
+@pytest.fixture(autouse=True)
+def throttle_waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """
+    Record each throttle turn (its spacing) instead of waiting.
+
+    The throttle is shared by host across clients, so without this the suite
+    would sleep a second between most requests. Tests of the spacing itself
+    call ``_REAL_WAIT``.
+    """
+    waits: list[float] = []
+    monkeypatch.setattr(
+        wrapkit_http.Throttle, "wait", lambda self: waits.append(self.interval)
+    )
+    monkeypatch.setattr(wrapkit_http, "_SHARED", {})
+    return waits
 
 
 def _http_error(code: int) -> _Status:
@@ -552,11 +575,95 @@ def test_cache_entry_dated_in_the_future_is_refetched(
 def test_retries_then_succeeds(
     monkeypatch: pytest.MonkeyPatch, no_sleep: list[float]
 ) -> None:
-    """429s and network errors are retried with backoff; success throttles."""
+    """429s and network errors are retried with backoff; no pause after success."""
     _install(_http_error(429), requests.ConnectionError("down"), CATALOG_PAYLOAD)
-    client = EsiosClient(token="dummy", throttle=0.1, retry_backoff=2.0)
+    client = EsiosClient(token="dummy", retry_backoff=2.0)
     assert client.indicators(as_dataframe=False)[0]["id"] == 884
-    assert no_sleep == [1.0, 2.0, 0.1]
+    assert no_sleep == [1.0, 2.0]
+
+
+# --------------------------------------------------------------------------- #
+# Request limit
+# --------------------------------------------------------------------------- #
+
+
+def test_rate_limit_is_one_request_per_second() -> None:
+    """The limit is the client's own 1 req/s, sourced as unpublished."""
+    assert esios_client.RATE_LIMIT.interval == pytest.approx(1.0)
+    assert esios_client.RATE_LIMIT.per_day is None
+    assert "no published limit" in esios_client.RATE_LIMIT.source
+
+
+@pytest.mark.parametrize("throttle", [None, 0])
+def test_default_and_zero_throttle_are_the_limit(throttle: float | None) -> None:
+    """``None`` and ``0`` mean the limit's spacing; neither turns it off."""
+    client = EsiosClient(token="dummy", throttle=throttle)
+    assert client._throttle.interval == pytest.approx(1.0)
+    assert client._throttle.limit is esios_client.RATE_LIMIT
+
+
+def test_slower_throttle_is_kept() -> None:
+    """A longer spacing than the limit's slows the client down."""
+    assert EsiosClient(token="dummy", throttle=2.5)._throttle.interval == pytest.approx(
+        2.5
+    )
+
+
+def test_faster_throttle_raises() -> None:
+    """Asking for more than 1 request per second fails at construction."""
+    with pytest.raises(wrapkit_http.RateLimitError, match="exceeds"):
+        EsiosClient(token="dummy", throttle=0.4)
+
+
+def test_every_attempt_waits_on_the_throttle(
+    no_sleep: list[float], throttle_waits: list[float]
+) -> None:
+    """Retries wait their turn too, not only the first attempt."""
+    _install(_http_error(503), requests.ConnectionError("down"), CATALOG_PAYLOAD)
+    EsiosClient(token="dummy").indicators()
+    assert throttle_waits == [1.0, 1.0, 1.0]
+
+
+def test_cache_hits_do_not_wait(tmp_path: Path, throttle_waits: list[float]) -> None:
+    """Only requests that go out take a turn on the throttle."""
+    _install(INDICATOR_PAYLOAD)
+    client = EsiosClient(token="dummy", cache_dir=tmp_path)
+    client.indicator(44, start="2020-01-01", end="2020-01-31", as_dataframe=False)
+    client.indicator(44, start="2020-01-01", end="2020-01-31", as_dataframe=False)
+    assert throttle_waits == [1.0]
+
+
+def test_clients_of_one_host_share_the_spacing(
+    monkeypatch: pytest.MonkeyPatch, no_sleep: list[float]
+) -> None:
+    """A second client right after the first waits out the shared second."""
+    monkeypatch.setattr(wrapkit_http.Throttle, "wait", _REAL_WAIT)
+    clock = iter([100.0, 100.25, 100.25])
+    monkeypatch.setattr("wrapkit.http.time.monotonic", lambda: next(clock, 101.0))
+    _install(CATALOG_PAYLOAD, CATALOG_PAYLOAD)
+    EsiosClient(token="dummy")._throttle.wait()
+    EsiosClient(token="dummy")._throttle.wait()
+    assert no_sleep == [0.75]
+
+
+def test_retry_after_is_honoured_in_full(
+    no_sleep: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    """A numeric Retry-After on a 429 replaces the backoff, uncut."""
+    _install(_Status(429, headers={"Retry-After": "90"}), CATALOG_PAYLOAD)
+    with caplog.at_level(logging.WARNING, logger="pyesios"):
+        EsiosClient(token="dummy").indicators()
+    assert no_sleep == [90.0]
+    assert "HTTP 429; retrying in 90.0s (attempt 2 of 4)" in caplog.text
+
+
+def test_long_retry_after_is_not_retried(no_sleep: list[float]) -> None:
+    """A Retry-After beyond 120 s is not waited out: the error is raised."""
+    fake = _install(_Status(503, headers={"Retry-After": "600"}), CATALOG_PAYLOAD)
+    with pytest.raises(EsiosHTTPError, match="retry after 600 s; not retrying"):
+        EsiosClient(token="dummy").indicators()
+    assert len(fake.requests) == 1
+    assert no_sleep == []
 
 
 @pytest.mark.parametrize(
@@ -927,12 +1034,14 @@ def test_request_logs_without_the_token(
     """Request, status, throttle and summary lines are logged; the token never is."""
     canary = "canary-esios-0123456789abcdef"
     _install(INDICATOR_PAYLOAD)
-    client = EsiosClient(token=canary, throttle=0.4)
+    monkeypatch.setattr(wrapkit_http.Throttle, "wait", _REAL_WAIT)
+    client = EsiosClient(token=canary, throttle=1.5)
     with caplog.at_level(logging.DEBUG, logger="pyesios"):
         client.indicator(44, start="2024-01-01", end="2024-01-01")
+        client.indicator(44, start="2024-01-02", end="2024-01-02")
     assert "GET https://api.esios.ree.es/indicators/44?start_date=" in caplog.text
     assert "HTTP 200 in" in caplog.text
-    assert "Throttling: sleeping 0.400s" in caplog.text
+    assert "Throttling: sleeping" in caplog.text
     assert "Fetched 2 values for indicator 44" in caplog.text
     assert canary not in caplog.text
 
@@ -1198,7 +1307,7 @@ def _payload(*values: float, geo_name: str | None = "Península") -> dict[str, A
 
 @pytest.fixture
 def esios() -> EsiosClient:
-    """A client with a dummy token, no cache and no throttle."""
+    """A client with a dummy token, no cache and the default throttle."""
     return EsiosClient(token="dummy", throttle=0)
 
 

@@ -11,14 +11,24 @@ Exports:
     EsiosError: Base error for pyesios.
     EsiosAuthError: The token is missing or was rejected.
     EsiosHTTPError: A non-retryable HTTP error was returned by ESIOS.
+    RateLimitError: A ``throttle`` faster than the request limit was asked for.
     main: Entry point for the ``python-fire`` command-line interface.
 """
 
 from __future__ import annotations
 
+from wrapkit.http import RateLimitError
+
 from pyesios.cli import main
 from pyesios.client import EsiosClient
 from pyesios.exceptions import EsiosAuthError, EsiosError, EsiosHTTPError
 
-__all__ = ["EsiosAuthError", "EsiosClient", "EsiosError", "EsiosHTTPError", "main"]
+__all__ = [
+    "EsiosAuthError",
+    "EsiosClient",
+    "EsiosError",
+    "EsiosHTTPError",
+    "RateLimitError",
+    "main",
+]
 __version__ = "0.3.5"

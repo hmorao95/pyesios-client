@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Requests now keep to one request per second, enforced by a shared
+  `wrapkit.http.Throttle` built from the new `RATE_LIMIT` constant. ESIOS
+  publishes no limit, so the rate is this client's choice; the README's new
+  "Request limits" section says so. Every attempt, retries included, waits its
+  turn (before, only successful requests were followed by a pause), and all
+  clients for the same host in one process share the spacing. Cache hits do
+  not wait.
+- **Behaviour change:** `throttle` is now the minimum spacing between request
+  starts, default `None` (one second; was a 0.4 s pause after each success).
+  `0` no longer turns throttling off: it means the one-second default. A
+  value below one second raises `RateLimitError` (re-exported from
+  `pyesios`).
+- A numeric `Retry-After` on a 429 or 503 now sets the wait before the retry
+  and is honoured in full; one over 120 seconds is not retried and the
+  `EsiosHTTPError` says so.
+- wrapkit is now pinned at
+  [v0.3.1](https://github.com/hmorao95/wrapkit/releases/tag/v0.3.1) (was
+  v0.2.10), for `RateLimit`, the shared `Throttle` and `RetryPolicy`'s
+  `Retry-After` parsing.
+
 ## [0.3.5] - 2026-12-01
 
 ### Changed
