@@ -81,6 +81,15 @@ site is built and uploaded as an artifact, not deployed.
 Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
 wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 
+`uvx pre-commit run --all-files` runs the hooks in `.pre-commit-config.yaml`
+(install them once with `uvx pre-commit install`). Besides ruff, codespell and
+mypy they validate `pyproject.toml` (validate-pyproject), check that `uv.lock`
+matches it (uv-lock) and lint the workflows (zizmor, actionlint,
+check-github-workflows). mypy runs through `uv run`, at the locked version and
+with the project's dependencies; every other hook is pinned to a commit SHA.
+Update them with `uvx pre-commit autoupdate --freeze`, then set ruff and
+codespell back to the versions in `uv.lock` if it moved them past those.
+
 ## Conventions
 
 - **Docstrings**: Google style: a summary line, an explanatory paragraph where
@@ -104,7 +113,9 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
   decision, 2026-12-05: provider terms restrict storing their content), so
   every call asks the API. Do not add one back; exports the user asks for
   (`to_parquet`, `update_csv`, `--out`) are fine.
-- **Secrets**: the token travels only in the `x-api-key` header. It is never
+- **Secrets**: the token comes only from the `ESIOS_TOKEN` environment
+  variable or the `token=` argument, and travels only in the `x-api-key`
+  header. It is never
   logged, written to a file or put in an error message;
   `_REDACT_FILTER` (a `wrapkit.log.RedactFilter` on the `pyesios`,
   `urllib3.connectionpool`, `urllib3.util.retry` and `httpx` loggers, since
@@ -132,6 +143,35 @@ wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
 - A dependency used only at runtime by pandas (e.g. `openpyxl`, `pyarrow`) must
   be added to `[tool.deptry.per_rule_ignores] DEP002`, since it is not imported
   directly.
+
+## Writing for human readers
+
+- Code comments, docstrings, docs, changelog entries, commit messages and PR
+  descriptions are read later by someone who was not in the session that
+  produced them. Write them for that reader.
+- Describe the final code and facts you checked. Lead with the behaviour a
+  user sees, or the problem being fixed, before the implementation, and spell
+  functions, files and parameters exactly as the code does.
+- Leave out abandoned approaches, intermediate edits, the tools and local
+  commands used, branch or draft status and the session's history, unless the
+  reader needs them.
+- A PR description says what changed and why. It does not repeat the checks CI
+  runs; it does mention what CI cannot show, such as a run against the live
+  API or a decision about the source's data terms.
+- Keep useful existing comments; change them only when the change makes them
+  wrong.
+- Before finishing, reread every text you changed as a reader with none of the
+  session's context.
+
+## Code review
+
+- Review thoroughly: report bugs, regressions, missing or weak tests, unclear
+  code, needless complexity and departures from this guide.
+- Number the findings, order them from most to least severe, give the file and
+  line of each and say whether it blocks the merge.
+- Review the change itself: leave pre-existing problems in untouched code out
+  of it, and do not hold human authors to rules meant only for agents (such as
+  committing as the repo owner).
 
 ## Git and releases
 

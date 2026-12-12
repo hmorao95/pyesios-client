@@ -5,6 +5,10 @@ version: 2
 updates:
   - package-ecosystem: uv
     directory: /
+    # Wait a week before proposing a new release, so a bad or compromised one
+    # is likely to be caught and pulled first.
+    cooldown:
+      default-days: 7
     schedule:
       interval: monthly
     groups:
@@ -12,6 +16,10 @@ updates:
         patterns: ["*"]
   - package-ecosystem: github-actions
     directory: /
+    # Wait a week before proposing a new release, so a bad or compromised one
+    # is likely to be caught and pulled first.
+    cooldown:
+      default-days: 7
     schedule:
       interval: monthly
     groups:

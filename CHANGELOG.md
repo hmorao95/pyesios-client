@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   covers the code only; the data are under REE's legal notice (informational,
   non-commercial reproduction only, with REE named as the source, data
   unaltered and the date of the last update stated; read 2026-12-05).
+- Contributor tooling only: `CLAUDE.md` now just points to `AGENTS.md`, which
+  gains "Writing for human readers" and "Code review" sections; an
+  `.editorconfig` and a pull-request template are added. The pre-commit hooks
+  are pinned to commit SHAs and also validate `pyproject.toml`, check `uv.lock`
+  and lint the workflows (zizmor, actionlint, check-github-workflows).
 
 ### Removed
 
@@ -49,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   with `to_parquet`, `update_csv` or the CLI's `--out`. A folder you used as
   `cache_dir` (for example `~/.cache/esios` from the old examples) is no
   longer read and can be deleted by hand.
+
+### Security
+
+- The workflows pin every action to a commit SHA, check out without keeping
+  the token, and run with read-only permissions unless a job needs more.
+  Dependabot waits seven days before proposing a new release.
 
 ## [0.3.5] - 2026-12-01
 
