@@ -24,13 +24,14 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [wrapkit](https://github.com/hmorao95/wrapkit),
-pinned by git tag in `pyproject.toml`: the package logger and token redaction
-filter, CLI logging, `main()` (via `wrapkit.cli.run`, which also pins a bare
-`--tidy`), `outputs/` routing, polars conversion, the tidy column order and
-dtypes (`tidy_frame`) and the file writers. Fix shared bugs there, release a
-tag, then bump the pin here. These stay in the wrapper because their behaviour
-differs: the retry loop (its WARNING wording and `retry_backoff**attempt`
-delays), the pause-after-request throttle, the User-Agent, the inclusive start/end handling (`_fmt`,
+required from PyPI as `wrapkit>=0.5,<0.6` in `pyproject.toml`: the package
+logger and token redaction filter, CLI logging, `main()` (via
+`wrapkit.cli.run`, which also pins a bare `--tidy`), `outputs/` routing,
+polars conversion, the tidy column order and dtypes (`tidy_frame`) and the
+file writers. Fix shared bugs there, release a new version, then raise the
+pin here. These stay in the wrapper because their behaviour differs: the
+retry loop (its WARNING wording and `retry_backoff**attempt` delays), the
+pause-after-request throttle, the User-Agent, the inclusive start/end handling (`_fmt`,
 `_date_arg`), `period_start` (UTC for sub-daily data, local calendar start
 otherwise), the float-to-integer code fix in `finish_tidy`, the incremental
 helpers (tz-aware keys compared in UTC, typed keys, a shape-mismatch error)

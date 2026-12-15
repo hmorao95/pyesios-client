@@ -3,16 +3,16 @@ revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
-    "python_full_version < '3.13' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
-    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "python_full_version == '3.13.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'win32'",
+    "python_full_version < '3.13' and sys_platform == 'emscripten'",
     "python_full_version < '3.13' and sys_platform != 'emscripten' and sys_platform != 'win32'",
 ]
 
@@ -516,7 +516,7 @@ requires-dist = [
     { name = "polars", marker = "extra == 'polars'", specifier = ">=1.0" },
     { name = "pyarrow", specifier = ">=15.0" },
     { name = "requests", specifier = ">=2.34.2" },
-    { name = "wrapkit", git = "https://github.com/hmorao95/wrapkit?rev=v0.3.1" },
+    { name = "wrapkit", specifier = ">=0.5,<0.6" },
 ]
 provides-extras = ["polars"]
 
@@ -1551,10 +1551,10 @@ version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and sys_platform == 'win32'",
-    "python_full_version == '3.14.*' and sys_platform == 'win32'",
     "python_full_version >= '3.15' and sys_platform == 'emscripten'",
-    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version >= '3.15' and sys_platform != 'emscripten' and sys_platform != 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'win32'",
+    "python_full_version == '3.14.*' and sys_platform == 'emscripten'",
     "python_full_version == '3.14.*' and sys_platform != 'emscripten' and sys_platform != 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'win32'",
     "python_full_version == '3.13.*' and sys_platform == 'emscripten'",
@@ -1767,8 +1767,8 @@ wheels = [
 
 [[package]]
 name = "wrapkit"
-version = "0.3.1"
-source = { git = "https://github.com/hmorao95/wrapkit?rev=v0.3.1#3a49430bfada4b4531424d0fd14afe25dc9957ea" }
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "colorlog" },
     { name = "fire" },
@@ -1777,4 +1777,8 @@ dependencies = [
     { name = "pandas" },
     { name = "pyarrow" },
     { name = "requests" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/84/f0/a9da7aa6339652d9811c02172ffdb29b5f4368d7a461b54192e29d384018/wrapkit-0.5.0.tar.gz", hash = "sha256:efaddf18c9edd89d1c31c34863fbf5c45449fd2c5b54eae0e4e964f3baadb3be", size = 166626, upload-time = "2026-12-11T15:59:05.686Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/5b/a6/db58cb9a3309f9d247d19b28c0a78d3b5325ac954d1a264b0b2240f1f1c2/wrapkit-0.5.0-py3-none-any.whl", hash = "sha256:94d793d4f9f0815d8a4eae23073c8cc6a0841b534f05c719a8b9df7fdb3d9fd8", size = 50923, upload-time = "2026-12-11T15:59:04.756Z" },
 ]
