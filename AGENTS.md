@@ -24,7 +24,7 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [wrapkit](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.5,<0.6` in `pyproject.toml`: the package
+required from PyPI as `wrapkit>=0.6,<0.7` in `pyproject.toml`: the package
 logger and token redaction filter, CLI logging, `main()` (via
 `wrapkit.cli.run`, which also pins a bare `--tidy`), `outputs/` routing,
 polars conversion, the tidy column order and dtypes (`tidy_frame`) and the

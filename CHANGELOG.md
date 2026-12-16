@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
+  refuses Excel output to a `.xls` name instead of writing an `.xlsx`
+  workbook under it.
 - **Breaking:** Python 3.12 is now the minimum supported version (3.10
   reached end of life in October 2026); 3.10 and 3.11 users keep the last
   release that supports them. CI tests 3.12 and 3.13.
