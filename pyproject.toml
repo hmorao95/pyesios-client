@@ -31,7 +31,9 @@ Issues = "https://github.com/hmorao95/esios-api/issues"
 "Data source" = "https://api.esios.ree.es/"
 
 [project.scripts]
-pyesios = "pyesios.cli:main"
+# cli(), not main() directly: the console-script wrapper passes the entry
+# point's return value to sys.exit; cli() returns None and sets UTF-8 pipes.
+pyesios = "pyesios.cli:cli"
 
 [project.optional-dependencies]
 polars = [

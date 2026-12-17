@@ -17,11 +17,14 @@ Exports:
 
 from __future__ import annotations
 
-from wrapkit.http import RateLimitError
-
 from pyesios.cli import main
 from pyesios.client import EsiosClient
-from pyesios.exceptions import EsiosAuthError, EsiosError, EsiosHTTPError
+from pyesios.exceptions import (
+    EsiosAuthError,
+    EsiosError,
+    EsiosHTTPError,
+    RateLimitError,
+)
 
 __all__ = [
     "EsiosAuthError",
@@ -31,4 +34,6 @@ __all__ = [
     "RateLimitError",
     "main",
 ]
+
+#: The package version (kept equal to pyproject.toml and CITATION.cff).
 __version__ = "0.4.0"

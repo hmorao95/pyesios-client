@@ -15,11 +15,15 @@ python-fire CLI. It mirrors the conventions of [`eia-api`](https://github.com/hm
 Layout:
 
 - `src/pyesios/`: the package. `client.py` holds `EsiosClient`,
-  `exceptions.py` the error types, `cli.py` the Fire CLI (`_Cli`, `main`),
+  `exceptions.py` the error types, `cli.py` the Fire CLI (`_Cli`, `main`, and
+  `cli()`, the console-script target),
   `_frames.py` private helpers for the tidy/polars outputs, Parquet and the
   incremental CSV updates;
-  `__init__.py` re-exports; `__main__.py` enables `python -m pyesios`.
-- `tests/`: network-mocked pytest suite, plus one test marked `live`.
+  `__init__.py` re-exports and defines `__version__`; `__main__.py` enables
+  `python -m pyesios`.
+- `tests/`: network-mocked pytest suite: one `test_<module>.py` per module,
+  the fake API in `fakes.py`, shared fixtures in `conftest.py`, and one test
+  marked `live` in `test_live.py`.
 - `examples/`: a runnable quickstart script (linted by ruff).
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
@@ -131,10 +135,11 @@ codespell back to the versions in `uv.lock` if it moved them past those.
 - Never hit the network in the default run. An autouse fixture routes every
   `requests` call to the [`responses`](https://github.com/getsentry/responses)
   mock, so an unexpected request fails; serve canned answers with the
-  `FakeApi` in `tests/test_client.py` (via `_install`: dicts are JSON bodies,
-  `_Status` an HTTP error, exceptions such as `requests.ConnectionError` are
+  `FakeApi` in `tests/fakes.py` (via `install`: dicts are JSON bodies,
+  `Status` an HTTP error, exceptions such as `requests.ConnectionError` are
   raised), and record sleeps with the `no_sleep` fixture.
-- CLI tests drive fire directly: `fire.Fire(cli, command=[...])`.
+- CLI tests drive fire directly: `fire.Fire(esios_cli._Cli, command=[...])`,
+  or use the `cli` fixture.
 - Add tests for every new behaviour; keep coverage healthy.
 
 ## Dependencies
@@ -193,5 +198,5 @@ codespell back to the versions in `uv.lock` if it moved them past those.
   distribution name.
   `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
   Publishing, no token) runs only by hand (`workflow_dispatch`); run it on the
-  release tag so it re-checks that the tag, `pyproject` and `CITATION` versions
-  agree, after setting up the `pypi` environment and a trusted publisher.
+  release tag so it re-checks that the tag, `pyproject`, `CITATION` and `__version__`
+  versions agree, after setting up the `pypi` environment and a trusted publisher.

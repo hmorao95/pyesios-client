@@ -7,6 +7,7 @@
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 [![Checked with mypy](https://img.shields.io/badge/mypy-checked-2a6db2.svg)](https://mypy-lang.org/)
 [![pre-commit](https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit)](https://github.com/pre-commit/pre-commit)
+[![zizmor](https://img.shields.io/badge/%F0%9F%8C%88-zizmor-white?labelColor=white)](https://zizmor.sh/)
 [![Keep a Changelog](https://img.shields.io/badge/changelog-Keep%20a%20Changelog-orange.svg)](CHANGELOG.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
@@ -258,6 +259,44 @@ uv run sphinx-build -W --keep-going -b html docs docs/_build/html
 ```
 
 then open `docs/_build/html/index.html`.
+
+## Layout
+
+<!-- docs-layout-start -->
+
+The package follows the [layout shared by every wrapkit-based
+wrapper](https://github.com/hmorao95/wrapkit#wrapper-layout): `client.py` is
+the only module that makes HTTP requests and `cli.py` holds the command line
+and its entry point `pyesios.cli:cli`.
+
+```text
+src/pyesios/
+  __init__.py         Public package interface for `pyesios`.
+  __main__.py         Run the command-line interface as `python -m pyesios`.
+  _frames.py          Private helpers for the opt-in outputs and the
+                      incremental CSV updates.
+  cli.py              Command-line interface for `pyesios`, built with
+                      python-fire.
+  client.py           A thin, dependency-light client for the ESIOS API.
+  exceptions.py       Exception types raised by pyesios.
+tests/
+  conftest.py         Shared pytest fixtures.
+  fakes.py            A fake ESIOS behind `responses`, and canned answers, for
+                      the tests.
+  test_cli.py         Tests for `pyesios.cli`; the network is faked throughout.
+  test_client.py      Tests for `pyesios.client`; the network is faked
+                      throughout.
+  test_exceptions.py  Tests for `pyesios.exceptions`.
+  test_frames.py      Tests for `pyesios._frames`: tidy output, polars, Parquet
+                      and incremental updates.
+  test_init.py        Tests for the package interface: exports and versions.
+  test_live.py        Live smoke test against the real ESIOS API (run with
+                      `pytest -m live`; needs `ESIOS_TOKEN`).
+  test_main.py        Tests for `python -m pyesios`.
+docs/                 Sphinx site.
+```
+
+<!-- docs-layout-end -->
 
 ## Development
 

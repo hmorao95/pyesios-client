@@ -1,14 +1,10 @@
 """
-Module entry point enabling ``python -m pyesios``.
+Run the command-line interface as ``python -m pyesios``.
 
-Running the package as a module delegates to :func:`pyesios.cli.main`, which
-launches the Fire-generated command-line interface, the same as the ``pyesios``
-console script.
+The ``pyesios`` console script runs the same :func:`pyesios.cli.cli`.
 """
 
-from __future__ import annotations
-
-from pyesios.cli import main
+from pyesios.cli import cli
 
 if __name__ == "__main__":
-    main()
+    cli()

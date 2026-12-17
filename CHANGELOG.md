@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`
   workbook under it.
+- Moved further towards the standard wrapper layout: the console script now
+  targets `pyesios.cli:cli`, which runs `main()` and writes UTF-8 when its
+  output is piped; `exceptions.py` also re-exports `RateLimitError`; the
+  single test file is split into one `test_<module>.py` per module. Public
+  imports from `pyesios` and the CLI's commands and flags are unchanged.
 - **Breaking:** Python 3.12 is now the minimum supported version (3.10
   reached end of life in October 2026); 3.10 and 3.11 users keep the last
   release that supports them. CI tests 3.12 and 3.13.

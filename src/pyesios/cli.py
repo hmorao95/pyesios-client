@@ -1,15 +1,18 @@
 """
 Command-line interface for :mod:`pyesios`, built with python-fire.
 
-The ``pyesios`` console script and ``python -m pyesios`` both run :func:`main`,
-which exposes the :class:`~pyesios.client.EsiosClient` catalog and time-series
-methods as subcommands. The token is read from ``ESIOS_TOKEN``.
+The ``pyesios`` console script and ``python -m pyesios`` both run :func:`cli`,
+which switches piped output to UTF-8 and runs :func:`main`. That exposes the
+:class:`~pyesios.client.EsiosClient` catalog and time-series methods as
+subcommands. The token is read from ``ESIOS_TOKEN``.
 """
 
 from __future__ import annotations
 
+import io
 import json
 import logging
+import sys
 from typing import TYPE_CHECKING, Any
 
 from wrapkit.cli import resolve_out, run
@@ -365,5 +368,34 @@ def main() -> None:
     )
 
 
-if __name__ == "__main__":
+def _utf8_pipes() -> None:
+    """
+    Write UTF-8 to stdout and stderr when they are pipes or files.
+
+    On Windows, Python writes to a pipe or a file in the ANSI code page
+    (cp1252), so Spanish text (indicator and region names such as
+    ``Península``) piped to another program or redirected to a file arrives
+    garbled or fails to encode. An interactive console is left alone: Python
+    already writes Unicode to it. The original streams are changed, as
+    colorama (imported with colorlog) wraps ``sys.stdout`` on Windows and
+    writes through to them.
+    """
+    for stream in (sys.__stdout__, sys.__stderr__):
+        if isinstance(stream, io.TextIOWrapper) and not stream.isatty():
+            stream.reconfigure(encoding="utf-8")
+
+
+def cli() -> None:
+    """
+    Run the ``pyesios`` console script (and ``python -m pyesios``).
+
+    The console-script wrapper passes the entry point's return value to
+    ``sys.exit``; this returns ``None``, so a successful command exits 0
+    after Fire has printed its output. Piped output is UTF-8.
+    """
+    _utf8_pipes()
     main()
+
+
+if __name__ == "__main__":
+    cli()
