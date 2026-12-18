@@ -1,31 +1,31 @@
-"""Tests for :mod:`pyesios.cli`; the network is faked throughout."""
+"""This module tests :mod:`pyesios.cli`; the network is faked throughout."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-import logging
-import sys
-import urllib.parse
-from pathlib import Path
-from typing import Any
+import json  # For reading the JSON output
+import logging  # For the log levels and the package logger
+import sys  # For patching argv and the standard streams
+import urllib.parse  # For reading the sent query strings
+from pathlib import Path  # For the output paths
+from typing import Any  # For the stub's argument hints
 
-import colorlog
-import fire
-import pandas as pd
-import pytest
+import colorlog  # For spotting the colored console formatter
+import fire  # For running commands through Fire
+import pandas as pd  # For reading the written files back
+import pytest  # For fixtures, parametrize and raises checks
 
 from fakes import (
-    CATALOG_PAYLOAD,
-    INDICATOR_PAYLOAD,
-    hourly_payload,
-    install,
+    CATALOG_PAYLOAD,  # For the canned catalog
+    INDICATOR_PAYLOAD,  # For the canned indicator
+    hourly_payload,  # For hourly indicator answers
+    install,  # For serving canned answers
 )
-from pyesios import EsiosAuthError
-from pyesios import cli as esios_cli
+from pyesios import EsiosAuthError  # For an expected error raised by the stub
+from pyesios import cli as esios_cli  # For the CLI under test
 
 
 def test_cli_catalog(cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Catalog commands render id and name."""
+    """This function checks that catalog commands render id and name."""
     install(CATALOG_PAYLOAD)
     for command in (["indicators"], ["search", "restricciones"]):
         text = fire.Fire(cli, command=command)
@@ -38,7 +38,7 @@ def test_cli_catalog(cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch) -> No
 def test_cli_indicator_and_raw(
     cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """The indicator command prints or writes CSV/JSON; raw prints JSON."""
+    """This function checks that the indicator command prints or writes CSV/JSON; raw prints JSON."""
     install(INDICATOR_PAYLOAD)
     assert "1.5" in fire.Fire(cli, command=["indicator", "44", "--start", "2024-01-01"])
     assert (
@@ -62,7 +62,7 @@ def test_cli_indicator_and_raw(
 def test_cli_raw_rejects_params_that_are_not_an_object(
     cli: esios_cli._Cli, params: str
 ) -> None:
-    """``raw --params`` that fire cannot read as a dict is a clear ValueError."""
+    """This function checks that ``raw --params`` that fire cannot read as a dict is a clear ValueError."""
     fake = install(INDICATOR_PAYLOAD)
     with pytest.raises(ValueError, match="--params must be a JSON object"):
         fire.Fire(cli, command=["raw", "/indicators/44", "--params", params])
@@ -72,7 +72,7 @@ def test_cli_raw_rejects_params_that_are_not_an_object(
 def test_cli_indicator_bare_year(
     cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Fire turns ``--start 2023`` into an int; it is read as the whole year."""
+    """This function checks that Fire turns ``--start 2023`` into an int; it is read as the whole year."""
     fake = install(INDICATOR_PAYLOAD)
     fire.Fire(cli, command=["indicator", "44", "--start", "2023", "--end", "2023"])
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(fake.urls[-1]).query)
@@ -90,7 +90,7 @@ def test_cli_indicator_bare_year(
 def test_cli_indicator_month_and_quarter(
     cli: esios_cli._Cli, start: str, end: str, first: str, last: str
 ) -> None:
-    """``--end 2023-06`` runs through June 30; a quarter end through its last day."""
+    """This function checks that ``--end 2023-06`` runs through June 30; a quarter end through its last day."""
     fake = install(INDICATOR_PAYLOAD)
     fire.Fire(cli, command=["indicator", "44", "--start", start, "--end", end])
     query = urllib.parse.parse_qs(urllib.parse.urlsplit(fake.urls[-1]).query)
@@ -102,7 +102,7 @@ def test_cli_indicator_month_and_quarter(
 def test_cli_indicator_rejects_other_digit_dates(
     cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch, value: str
 ) -> None:
-    """Digits-only dates other than a year fail before any request is sent."""
+    """This function checks that digits-only dates other than a year fail before any request is sent."""
     fake = install(INDICATOR_PAYLOAD)
     with pytest.raises(ValueError, match="start must be YYYY-MM-DD"):
         fire.Fire(cli, command=["indicator", "44", "--start", value])
@@ -114,7 +114,7 @@ def test_main_reports_bad_date_briefly(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """``main`` turns a digits-only non-year date into a one-line error."""
+    """This function checks that ``main`` turns a digits-only non-year date into a one-line error."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ESIOS_TOKEN", "dummy")
     fake = install(INDICATOR_PAYLOAD)
@@ -133,7 +133,7 @@ def test_main_reports_bad_date_briefly(
 def test_main_turns_errors_into_exit_code(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Expected errors print one line and exit with code 1."""
+    """This function checks that expected errors print one line and exit with code 1."""
 
     def boom(*_a: Any, **_k: Any) -> None:
         msg = "no token"
@@ -151,7 +151,7 @@ def test_cli_write_is_logged(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Writing an extract is reported at INFO."""
+    """This function checks that writing an extract is reported at INFO."""
     install(INDICATOR_PAYLOAD)
     with caplog.at_level(logging.INFO, logger="pyesios"):
         fire.Fire(cli, command=["indicator", "44", "--out", "a.csv"])
@@ -159,13 +159,13 @@ def test_cli_write_is_logged(
 
 
 def test_configure_logging_rejects_unknown_level() -> None:
-    """A misspelled level is a clear error, not a silent default."""
+    """This function checks that a misspelled level is a clear error, not a silent default."""
     with pytest.raises(ValueError, match="log_level must be one of"):
         esios_cli._configure_logging("loud")
 
 
 def test_configure_logging_does_not_stack_handlers() -> None:
-    """Reconfiguring replaces the CLI handlers instead of adding more."""
+    """This function checks that reconfiguring replaces the CLI handlers instead of adding more."""
     esios_cli._configure_logging("INFO")
     esios_cli._configure_logging("DEBUG")
     log = logging.getLogger("pyesios")
@@ -177,7 +177,7 @@ def test_configure_logging_does_not_stack_handlers() -> None:
 def test_configure_logging_console_goes_to_stderr(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Console log lines go to stderr so stdout stays pipeable."""
+    """This function checks that console log lines go to stderr so stdout stays pipeable."""
     esios_cli._configure_logging("INFO")
     logging.getLogger("pyesios").info("hello from the log")
     captured = capsys.readouterr()
@@ -186,7 +186,7 @@ def test_configure_logging_console_goes_to_stderr(
 
 
 def test_configure_logging_file_gets_debug(tmp_path: Path) -> None:
-    """The log file records DEBUG lines even when the console is quieter."""
+    """This function checks that the log file records DEBUG lines even when the console is quieter."""
     log_file = tmp_path / "run.log"
     esios_cli._configure_logging("WARNING", str(log_file))
     logging.getLogger("pyesios").debug("detail for the file")
@@ -207,7 +207,7 @@ def test_cli_log_level_flag(
     no_sleep: list[float],
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """--log-level works before or after the subcommand."""
+    """This function checks that --log-level works before or after the subcommand."""
     monkeypatch.setenv("ESIOS_TOKEN", "dummy")
     install(CATALOG_PAYLOAD)
     out = fire.Fire(esios_cli._Cli, command=command)
@@ -221,7 +221,7 @@ def test_cli_log_level_flag(
 def test_cli_bare_log_file_goes_to_outputs(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A bare --log-file name is written into ``outputs/``."""
+    """This function checks that a bare --log-file name is written into ``outputs/``."""
     monkeypatch.chdir(tmp_path)
     esios_cli._Cli(log_file="run.log")
     logging.getLogger("pyesios").debug("into the file")
@@ -229,13 +229,13 @@ def test_cli_bare_log_file_goes_to_outputs(
 
 
 def _raise_kaboom() -> None:
-    """Raise an error, so a test can log a real traceback."""
+    """This function raises an error, so a test can log a real traceback."""
     msg = "kaboom"
     raise RuntimeError(msg)
 
 
 def test_log_file_traceback_has_no_color(tmp_path: Path) -> None:
-    """A traceback colored on the console is written plain to the log file."""
+    """This function checks that a traceback colored on the console is written plain to the log file."""
     log_file = tmp_path / "run.log"
     esios_cli._configure_logging("DEBUG", str(log_file))
     log = logging.getLogger("pyesios")
@@ -254,7 +254,7 @@ def test_log_file_traceback_has_no_color(tmp_path: Path) -> None:
 def test_main_writes_traceback_to_log_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """On an expected error the log file keeps the full traceback."""
+    """This function checks that on an expected error the log file keeps the full traceback."""
     log_file = tmp_path / "esios.log"
     monkeypatch.setattr(
         sys, "argv", ["pyesios", "--log-file", str(log_file), "indicators"]
@@ -270,7 +270,7 @@ def test_main_writes_traceback_to_log_file(
 def test_cli_tidy_parquet_and_update(
     cli: esios_cli._Cli, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """--tidy, .parquet output, to-parquet and update-csv work through fire."""
+    """This function checks that --tidy, .parquet output, to-parquet and update-csv work through fire."""
     install(hourly_payload(1.0, 2.0))
     assert "€/MWh" in fire.Fire(cli, command=["indicator", "44", "--tidy"])
     fire.Fire(cli, command=["indicator", "44", "--out", "a.parquet"])
@@ -286,20 +286,20 @@ def test_cli_tidy_parquet_and_update(
 
 
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Piped standard streams are switched to UTF-8."""
+    """This function checks that piped standard streams are switched to UTF-8."""
 
     class Stream:
         def __init__(self) -> None:
-            """Start in the Windows ANSI code page."""
+            """This method starts in the Windows ANSI code page."""
             self.encoding = "cp1252"
 
         @staticmethod
         def isatty() -> bool:
-            """Pretend to be a pipe."""
+            """This method pretends to be a pipe."""
             return False
 
         def reconfigure(self, encoding: str) -> None:
-            """Take the new encoding."""
+            """This method takes the new encoding."""
             self.encoding = encoding
 
     piped = Stream()
@@ -311,7 +311,7 @@ def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_cli_runs_main_and_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The console-script target sets up the pipes, runs main and returns None."""
+    """This function checks that the console-script target sets up the pipes, runs main and returns None."""
     calls: list[str] = []
     monkeypatch.setattr(esios_cli, "_utf8_pipes", lambda: calls.append("pipes"))
     monkeypatch.setattr(esios_cli, "main", lambda: calls.append("main"))

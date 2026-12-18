@@ -1,5 +1,5 @@
 """
-Quickstart for pyesios.
+This module is a quickstart for pyesios.
 
 Set your token first (never hard-code it):
 
@@ -9,9 +9,9 @@ Set your token first (never hard-code it):
 Request a free token from consultasios@ree.es.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from pyesios import EsiosClient
+from pyesios import EsiosClient  # For the client the quickstart calls
 
 client = EsiosClient()  # token read from ESIOS_TOKEN
 

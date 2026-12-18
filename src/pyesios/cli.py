@@ -1,5 +1,5 @@
 """
-Command-line interface for :mod:`pyesios`, built with python-fire.
+This module provides the command-line interface for :mod:`pyesios`, built with python-fire.
 
 The ``pyesios`` console script and ``python -m pyesios`` both run :func:`cli`,
 which switches piped output to UTF-8 and runs :func:`main`. That exposes the
@@ -7,25 +7,25 @@ which switches piped output to UTF-8 and runs :func:`main`. That exposes the
 subcommands. The token is read from ``ESIOS_TOKEN``.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import io
-import json
-import logging
-import sys
-from typing import TYPE_CHECKING, Any
+import io  # For spotting the text streams to switch to UTF-8
+import json  # For printing the ``raw`` answer as JSON
+import logging  # For the package logger
+import sys  # For the standard streams and the exit code
+from typing import TYPE_CHECKING, Any  # For type-only imports and the params hint
 
-from wrapkit.cli import resolve_out, run
-from wrapkit.io import write_frame
-from wrapkit.log import LOG_LEVELS, configure_logging
+from wrapkit.cli import resolve_out, run  # For the outputs folder and running Fire
+from wrapkit.io import write_frame  # For writing CSV, JSON and Parquet output
+from wrapkit.log import LOG_LEVELS, configure_logging  # For the CLI's log setup
 
-from pyesios.client import EsiosClient
-from pyesios.exceptions import EsiosError
+from pyesios.client import EsiosClient  # For the client the CLI wraps
+from pyesios.exceptions import EsiosError  # For the errors shown as one line
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pathlib import Path  # For the log file path hint
 
-    import pandas as pd
+    import pandas as pd  # For the catalog frame hints
 
 _CATALOG_COLUMNS = ["id", "name"]
 
@@ -49,7 +49,7 @@ def _configure_logging(
     level: str = "WARNING", log_file: str | Path | None = None
 ) -> None:
     """
-    Attach the CLI's console (and optional file) handlers to the package logger.
+    This function attaches the CLI's console (and optional file) handlers to the package logger.
 
     Only the command line calls this; the library itself never configures
     logging. The console handler writes colored records to stderr, so stdout
@@ -80,7 +80,7 @@ def _configure_logging(
 
 def _date_arg(value: object, *, end: bool) -> str | None:
     """
-    Turn a ``--start``/``--end`` value from the command line into date text.
+    This function turns a ``--start``/``--end`` value from the command line into date text.
 
     Fire parses digits-only values as numbers, so ``--start 2023`` arrives as
     the integer 2023 and would otherwise reach the API as ``start_date=2023``,
@@ -113,7 +113,7 @@ def _date_arg(value: object, *, end: bool) -> str | None:
 
 class _Cli:
     """
-    Command-line facade over :class:`EsiosClient`, exposed through python-fire.
+    This class is the command-line facade over :class:`EsiosClient`, exposed through python-fire.
 
     Each method becomes a subcommand. Tables are returned as text; writers return
     a status line. A bare output filename is written into ``outputs/``.
@@ -128,7 +128,7 @@ class _Cli:
         log_file: str | None = None,
     ) -> None:
         """
-        Set up CLI logging and the client; tests replace ``_client`` with a stub.
+        This method sets up CLI logging and the client; tests replace ``_client`` with a stub.
 
         Args:
             log_level (str): Console log threshold: ``DEBUG``, ``INFO``,
@@ -143,7 +143,7 @@ class _Cli:
     @staticmethod
     def _resolve_out(path: str) -> str:
         """
-        Route a bare filename into the ``outputs/`` folder.
+        This method routes a bare filename into the ``outputs/`` folder.
 
         Args:
             path (str): The user-supplied destination path.
@@ -156,7 +156,7 @@ class _Cli:
     @staticmethod
     def _catalog_text(frame: pd.DataFrame) -> str:
         """
-        Render the id and name columns of a catalog listing.
+        This method renders the id and name columns of a catalog listing.
 
         Args:
             frame (pd.DataFrame): The catalog rows.
@@ -169,7 +169,7 @@ class _Cli:
 
     def indicators(self, text: str | None = None) -> str:
         """
-        List the indicator catalog, optionally filtered by name.
+        This method lists the indicator catalog, optionally filtered by name.
 
         Args:
             text (str | None): Free-text filter on the indicator names.
@@ -181,7 +181,7 @@ class _Cli:
 
     def search(self, text: str) -> str:
         """
-        Search the indicator catalog by name (e.g. ``restricciones``).
+        This method searches the indicator catalog by name (e.g. ``restricciones``).
 
         Args:
             text (str): Free-text filter on the indicator names.
@@ -203,7 +203,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Fetch one indicator's time series and print it or write it to ``out``.
+        This method fetches one indicator's time series and prints it or writes it to ``out``.
 
         Args:
             indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
@@ -258,7 +258,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Write one indicator's time series to a Parquet file.
+        This method writes one indicator's time series to a Parquet file.
 
         Args:
             path (str): Destination ``.parquet`` path; a bare name goes to
@@ -298,7 +298,7 @@ class _Cli:
         tidy: bool = False,
     ) -> str:
         """
-        Create or incrementally update a CSV of one indicator's values.
+        This method creates or incrementally updates a CSV of one indicator's values.
 
         Args:
             path (str): The CSV to create or update; a bare name goes to
@@ -329,7 +329,7 @@ class _Cli:
 
     def raw(self, path: str, params: dict[str, Any] | None = None) -> str:
         """
-        GET an arbitrary ESIOS path and print the JSON response.
+        This method GETs an arbitrary ESIOS path and prints the JSON response.
 
         Args:
             path (str): The API path, e.g. ``/indicators/884``.
@@ -351,7 +351,7 @@ class _Cli:
 
 def main() -> None:
     """
-    Run the Fire-generated command-line interface.
+    This function runs the Fire-generated command-line interface.
 
     An expected error (missing or rejected token, HTTP or network failure, bad
     argument) prints a one-line ``Error: ...`` and exits with code 1; the
@@ -370,7 +370,7 @@ def main() -> None:
 
 def _utf8_pipes() -> None:
     """
-    Write UTF-8 to stdout and stderr when they are pipes or files.
+    This function writes UTF-8 to stdout and stderr when they are pipes or files.
 
     On Windows, Python writes to a pipe or a file in the ANSI code page
     (cp1252), so Spanish text (indicator and region names such as
@@ -387,7 +387,7 @@ def _utf8_pipes() -> None:
 
 def cli() -> None:
     """
-    Run the ``pyesios`` console script (and ``python -m pyesios``).
+    This function runs the ``pyesios`` console script (and ``python -m pyesios``).
 
     The console-script wrapper passes the entry point's return value to
     ``sys.exit``; this returns ``None``, so a successful command exits 0

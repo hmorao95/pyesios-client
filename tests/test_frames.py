@@ -1,27 +1,27 @@
-"""Tests for :mod:`pyesios._frames`: tidy output, polars, Parquet and incremental updates."""
+"""This module tests :mod:`pyesios._frames`: tidy output, polars, Parquet and incremental updates."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import logging
-import sys
-from pathlib import Path
+import logging  # For the INFO level caught by caplog
+import sys  # For hiding polars
+from pathlib import Path  # For the tmp_path hints
 
-import pandas as pd
-import pytest
+import pandas as pd  # For the expected frames and dtypes
+import pytest  # For fixtures, parametrize and raises checks
 
 from fakes import (
-    INDICATOR_PAYLOAD,
-    hourly_payload,
-    install,
+    INDICATOR_PAYLOAD,  # For the canned indicator
+    hourly_payload,  # For hourly indicator answers
+    install,  # For serving canned answers
 )
-from pyesios import EsiosClient
-from pyesios._frames import finish_tidy  # ruff: ignore[import-private-name] - tests exercise the helper directly
+from pyesios import EsiosClient  # For the client fixture hint
+from pyesios._frames import finish_tidy  # For the tidy helper under test  # ruff: ignore[import-private-name] - tests exercise the helper directly
 
 
 def test_indicator_default_output_unchanged(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """Without the switches the raw value columns come back as before."""
+    """This function checks that without the switches the raw value columns come back as before."""
     install(INDICATOR_PAYLOAD)
     frame = esios.indicator(44)
     assert list(frame.columns) == ["datetime", "value", "geo_id"]
@@ -30,7 +30,7 @@ def test_indicator_default_output_unchanged(
 def test_indicator_tidy_hourly_is_utc(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """Hourly tidy dates are UTC and tz-naive; rows sort by dimensions, date."""
+    """This function checks that hourly tidy dates are UTC and tz-naive; rows sort by dimensions, date."""
     install(hourly_payload(1.0, 2.0))
     frame = esios.indicator(44, tidy=True)
     assert list(frame.columns) == [
@@ -55,7 +55,7 @@ def test_indicator_tidy_hourly_is_utc(
 def test_indicator_tidy_daily_keeps_local_calendar_date(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """Daily and longer periods are dated on their local start, not UTC."""
+    """This function checks that daily and longer periods are dated on their local start, not UTC."""
     payload = {
         "indicator": {
             "values": [
@@ -78,7 +78,7 @@ def test_indicator_tidy_daily_keeps_local_calendar_date(
 def test_indicator_tidy_native_granularity_follows_the_data(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """With time_trunc=None, local midnights keep their date; hours go to UTC."""
+    """This function checks that with time_trunc=None, local midnights keep their date; hours go to UTC."""
     daily = {
         "indicator": {
             "values": [
@@ -101,7 +101,7 @@ def test_indicator_tidy_native_granularity_follows_the_data(
 def test_indicator_tidy_empty(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """An indicator without values gives an empty frame with the tidy columns."""
+    """This function checks that an indicator without values gives an empty frame with the tidy columns."""
     install({"indicator": {"values": []}})
     frame = esios.indicator(1, tidy=True)
     assert frame.empty
@@ -109,7 +109,7 @@ def test_indicator_tidy_empty(
 
 
 def test_tidy_integer_codes_with_gaps() -> None:
-    """Float-typed integer codes (gaps make pandas use floats) keep their text."""
+    """This function checks that float-typed integer codes (gaps make pandas use floats) keep their text."""
     frame = pd.DataFrame(
         {"date": ["2024-01-01"] * 2, "g": [8741.0, None], "value": [1, 2], "unit": None}
     )
@@ -117,7 +117,7 @@ def test_tidy_integer_codes_with_gaps() -> None:
 
 
 def test_indicator_switches_need_a_dataframe(esios: EsiosClient) -> None:
-    """tidy/as_polars with as_dataframe=False is an error, before any request."""
+    """This function checks that tidy/as_polars with as_dataframe=False is an error, before any request."""
     with pytest.raises(ValueError, match="as_dataframe=True"):
         esios.indicator(44, as_dataframe=False, tidy=True)
 
@@ -125,7 +125,7 @@ def test_indicator_switches_need_a_dataframe(esios: EsiosClient) -> None:
 def test_indicator_as_polars(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """as_polars returns polars frames in both shapes."""
+    """This function checks that as_polars returns polars frames in both shapes."""
     pl = pytest.importorskip("polars")
     install(hourly_payload(1.0))
     default = esios.indicator(44, as_polars=True)
@@ -145,7 +145,7 @@ def test_indicator_as_polars(
 def test_indicator_as_polars_missing(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """Without polars, the ImportError names the extra to install."""
+    """This function checks that without polars, the ImportError names the extra to install."""
     install(hourly_payload(1.0))
     monkeypatch.setitem(sys.modules, "polars", None)
     with pytest.raises(ImportError, match=r'pip install "esios-api\[polars\]"'):
@@ -156,7 +156,7 @@ def test_indicator_as_polars_missing(
 def test_to_parquet_round_trip(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path, *, tidy: bool
 ) -> None:
-    """The Parquet file reads back equal to the fetched frame."""
+    """This function checks that the Parquet file reads back equal to the fetched frame."""
     install(hourly_payload(1.0, 2.0))
     path = esios.to_parquet(tmp_path / "x.parquet", 44, tidy=tidy)
     expected = esios._frame(44, tidy=tidy)
@@ -166,7 +166,7 @@ def test_to_parquet_round_trip(
 def test_frame_rejects_non_pandas(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """The file methods need a pandas frame."""
+    """This function checks that the file methods need a pandas frame."""
     install(hourly_payload(1.0))
     with pytest.raises(TypeError, match="not supported"):
         esios.to_parquet("never.parquet", 44, as_polars=True)
@@ -181,7 +181,7 @@ def test_update_csv_cycle(
     *,
     tidy: bool,
 ) -> None:
-    """First run, idempotent rerun, a revision plus a new hour, kept history."""
+    """This function checks a first run, an idempotent rerun, a revision plus a new hour, and kept history."""
     caplog.set_level(logging.INFO, logger="pyesios")
     path = tmp_path / "ind.csv"
     install(hourly_payload(1.0, 2.0))
@@ -209,7 +209,7 @@ def test_update_csv_cycle(
 def test_update_csv_empty_first_run_writes_no_blank_file(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path
 ) -> None:
-    """An empty first fetch creates no file; the next fetch writes it whole."""
+    """This function checks that an empty first fetch creates no file; the next fetch writes it whole."""
     path = tmp_path / "ind.csv"
     install({"indicator": {"name": "n", "values": []}})
     assert esios.update_csv(path, 44).empty
@@ -225,7 +225,7 @@ def test_update_csv_empty_first_run_writes_no_blank_file(
 def test_update_csv_blank_stored_file_is_no_prior_extract(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path, content: bytes
 ) -> None:
-    """A blank file (as older versions wrote) counts as no prior extract."""
+    """This function checks that a blank file (as older versions wrote) counts as no prior extract."""
     path = tmp_path / "ind.csv"
     path.write_bytes(content)
     install(hourly_payload(1.0))
@@ -237,7 +237,7 @@ def test_update_csv_blank_stored_file_is_no_prior_extract(
 def test_new_observations(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path
 ) -> None:
-    """Only missing (and optionally revised) rows come back, CSV or frame."""
+    """This function checks that only missing (and optionally revised) rows come back, CSV or frame."""
     install(hourly_payload(1.0, 2.0, geo_name=None))
     existing = esios._frame(44)
     path = tmp_path / "prior.csv"

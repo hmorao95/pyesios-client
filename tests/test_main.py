@@ -1,30 +1,30 @@
-"""Tests for ``python -m pyesios``."""
+"""This module tests ``python -m pyesios``."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import os
-import runpy
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs python -m pyesios --help
-import sys
-from typing import TYPE_CHECKING
+import os  # For the child process environment
+import runpy  # For running the package as ``__main__``
+import subprocess  # For running ``python -m pyesios --help``  # ruff: ignore[suspicious-subprocess-import] - runs python -m pyesios --help
+import sys  # For the interpreter and loaded modules
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import fire
+import fire  # For stubbing out Fire
 
-from fakes import ROOT
-from pyesios import __main__ as entry
-from pyesios import cli
+from fakes import ROOT  # For the repository root
+from pyesios import __main__ as entry  # For the ``__main__`` module under test
+from pyesios import cli  # For the CLI module it runs
 
 if TYPE_CHECKING:
-    import pytest
+    import pytest  # For the monkeypatch hint
 
 
 def test_main_module_runs_cli() -> None:
-    """``python -m pyesios`` runs the console-script entry point."""
+    """This function checks that ``python -m pyesios`` runs the console-script entry point."""
     assert vars(entry)["cli"] is cli.cli
 
 
 def test_python_dash_m_runs_main(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``python -m pyesios`` delegates to the Fire CLI."""
+    """This function checks that ``python -m pyesios`` delegates to the Fire CLI."""
     calls: list[str] = []
     # Imported above; runpy warns when it re-runs a module already loaded.
     monkeypatch.delitem(sys.modules, "pyesios.__main__")
@@ -35,7 +35,7 @@ def test_python_dash_m_runs_main(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_python_dash_m_help() -> None:
-    """``python -m pyesios --help`` shows the help and exits 0."""
+    """This function checks that ``python -m pyesios --help`` shows the help and exits 0."""
     result = subprocess.run(
         [sys.executable, "-m", "pyesios", "--help"],
         capture_output=True,

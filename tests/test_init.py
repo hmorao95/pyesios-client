@@ -1,16 +1,16 @@
-"""Tests for the package interface: exports and versions."""
+"""This module tests the package interface: exports and versions."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import tomllib
+import tomllib  # For reading the version in pyproject.toml
 
-import pyesios
-from fakes import ROOT
-from pyesios import cli as esios_cli
+import pyesios  # For the exports and version under test
+from fakes import ROOT  # For the repository root
+from pyesios import cli as esios_cli  # For the CLI's main
 
 
 def test_version_matches_citation_and_readme() -> None:
-    """pyproject, CITATION.cff, the README citation and __version__ agree."""
+    """This function checks that pyproject, CITATION.cff, the README citation and __version__ agree."""
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text("utf-8"))
     version = pyproject["project"]["version"]
     assert f'version: "{version}"' in (ROOT / "CITATION.cff").read_text("utf-8")
@@ -19,7 +19,7 @@ def test_version_matches_citation_and_readme() -> None:
 
 
 def test_public_names() -> None:
-    """The package exports the same names as before the move to the standard layout."""
+    """This function checks that the package exports the same names as before the move to the standard layout."""
     assert sorted(pyesios.__all__) == [
         "EsiosAuthError",
         "EsiosClient",

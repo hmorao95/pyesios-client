@@ -1,5 +1,5 @@
 """
-Private helpers for the opt-in outputs and the incremental CSV updates.
+This module provides private helpers for the opt-in outputs and the incremental CSV updates.
 
 The client's data methods call :func:`finish_tidy` and :func:`as_polars` at the
 end, and :meth:`~pyesios.EsiosClient.update_csv` and
@@ -13,20 +13,20 @@ mismatch is a clear error and the merged file is sorted on typed keys, none of
 which ``wrapkit.incremental`` does.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import logging
-from pathlib import Path
-from typing import TYPE_CHECKING
+import logging  # For the package logger the helpers report to
+from pathlib import Path  # For the Parquet and CSV file paths
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
-import pandas as pd
-from wrapkit import frames as wrapkit_frames
-from wrapkit.io import write_frame
+import pandas as pd  # For the pandas frames the helpers reshape
+from wrapkit import frames as wrapkit_frames  # For the polars and tidy conversions
+from wrapkit.io import write_frame  # For writing the Parquet file
 
 if TYPE_CHECKING:
-    from collections.abc import Hashable, Sequence
+    from collections.abc import Hashable, Sequence  # For key and column hints
 
-    import polars as pl
+    import polars as pl  # For the polars frame type hints
 
 _log = logging.getLogger("pyesios")
 
@@ -43,7 +43,7 @@ _KEY_TIME_FORMAT = "%Y-%m-%dT%H:%M:%S"
 
 def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
     """
-    Convert a pandas DataFrame to polars, importing polars lazily.
+    This function converts a pandas DataFrame to polars, importing polars lazily.
 
     Args:
         frame (pd.DataFrame): The frame to convert.
@@ -57,7 +57,7 @@ def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
 
 def finish_tidy(frame: pd.DataFrame, dims: Sequence[str]) -> pd.DataFrame:
     """
-    Give a long frame the tidy column order, dtypes and sort order.
+    This function gives a long frame the tidy column order, dtypes and sort order.
 
     Integer codes with gaps (which pandas stores as floats) are first turned
     back into integers, so ``geo_id`` reads ``8741``, not ``8741.0``; the
@@ -82,7 +82,7 @@ def finish_tidy(frame: pd.DataFrame, dims: Sequence[str]) -> pd.DataFrame:
 
 def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     """
-    Write a frame to Parquet without its index and log the row count.
+    This function writes a frame to Parquet without its index and logs the row count.
 
     Args:
         frame (pd.DataFrame): The rows to write.
@@ -111,7 +111,7 @@ _TIME_OF_DAY_START = 11
 
 def _all_local_midnights(stamps: pd.Series) -> bool:
     """
-    Tell whether every timestamp is a local midnight (time of day ``00:00:00``).
+    This function tells whether every timestamp is a local midnight (time of day ``00:00:00``).
 
     Args:
         stamps (pd.Series): ISO 8601 timestamps with a UTC offset, as text.
@@ -127,7 +127,7 @@ def _all_local_midnights(stamps: pd.Series) -> bool:
 
 def period_start(stamps: pd.Series, time_trunc: str | None) -> pd.Series:
     """
-    Turn the API's tz-aware ISO timestamps into the tidy, tz-naive ``date``.
+    This function turns the API's tz-aware ISO timestamps into the tidy, tz-naive ``date``.
 
     Sub-daily data (``hour``, ``fifteen_minutes``, ...) is converted to UTC and
     the zone dropped. Daily, monthly and yearly data keeps the local wall-clock
@@ -157,7 +157,7 @@ def period_start(stamps: pd.Series, time_trunc: str | None) -> pd.Series:
 # -- incremental updates ----------------------------------------------------
 def key_columns(frame: pd.DataFrame) -> list[str]:
     """
-    Return the columns that identify a row: all but the value and unit columns.
+    This function returns the columns that identify a row: all but the value and unit columns.
 
     In the default shape that is the timestamp column; in the tidy shape it is
     ``date`` plus the dimension columns (``date`` is the only time column there,
@@ -174,7 +174,7 @@ def key_columns(frame: pd.DataFrame) -> list[str]:
 
 def _value_columns(frame: pd.DataFrame) -> list[str]:
     """
-    Return the value columns present in ``frame``.
+    This function returns the value columns present in ``frame``.
 
     Args:
         frame (pd.DataFrame): A fetched frame.
@@ -187,7 +187,7 @@ def _value_columns(frame: pd.DataFrame) -> list[str]:
 
 def _key_text(column: pd.Series, reference: pd.Series) -> pd.Series:
     """
-    Render one key column as comparable text.
+    This function renders one key column as comparable text.
 
     A CSV round trip turns timestamps into strings (with their UTC offset) and
     codes into numbers or text, so both sides are normalised the same way:
@@ -211,7 +211,7 @@ def _key_text(column: pd.Series, reference: pd.Series) -> pd.Series:
 
 def _align(frame: pd.DataFrame, fresh: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
     """
-    Cast ``frame``'s key columns to the types of ``fresh`` for concatenation.
+    This function casts ``frame``'s key columns to the types of ``fresh`` for concatenation.
 
     Timestamp keys are parsed into ``fresh``'s dtype (same time zone); other
     keys become strings, so stored and fresh rows collide on the same key.
@@ -241,7 +241,7 @@ def read_existing(
     existing: pd.DataFrame | str | Path, fresh: pd.DataFrame
 ) -> pd.DataFrame:
     """
-    Load a prior extract as a DataFrame.
+    This function loads a prior extract as a DataFrame.
 
     A path is read as CSV with its key columns as strings (so codes such as
     ``0042`` or an id column with gaps keep their exact text); a missing file is
@@ -278,7 +278,7 @@ def select_new(
     include_revisions: bool = True,
 ) -> pd.DataFrame:
     """
-    Return the rows of ``fresh`` that are new (or revised) versus ``existing``.
+    This function returns the rows of ``fresh`` that are new (or revised) versus ``existing``.
 
     A fresh row is new when its key is absent from ``existing``. With
     ``include_revisions``, a row whose key exists but whose value differs is
@@ -335,7 +335,7 @@ def new_rows(
     include_revisions: bool = True,
 ) -> pd.DataFrame:
     """
-    Return the rows of ``fresh`` missing from (or revised against) ``existing``.
+    This function returns the rows of ``fresh`` missing from (or revised against) ``existing``.
 
     Args:
         existing (pd.DataFrame | str | Path): The prior extract or a CSV path.
@@ -353,7 +353,7 @@ def new_rows(
 
 def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
     """
-    Upsert ``fresh`` into the CSV at ``path`` and return the changed rows.
+    This function upserts ``fresh`` into the CSV at ``path`` and returns the changed rows.
 
     The first run writes ``fresh`` whole, unless it has no columns at all (an
     empty answer in the default shape), which would make a blank file; then no

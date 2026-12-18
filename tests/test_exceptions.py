@@ -1,15 +1,15 @@
-"""Tests for :mod:`pyesios.exceptions`."""
+"""This module tests :mod:`pyesios.exceptions`."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-from wrapkit import http
+from wrapkit import http  # For wrapkit's rate-limit error
 
-import pyesios
-from pyesios import exceptions
+import pyesios  # For the package's re-exports
+from pyesios import exceptions  # For the exception classes under test
 
 
 def test_hierarchy() -> None:
-    """The exception classes keep their bases and their re-exports."""
+    """This function checks that the exception classes keep their bases and their re-exports."""
     assert issubclass(exceptions.EsiosError, Exception)
     assert issubclass(exceptions.EsiosAuthError, exceptions.EsiosError)
     assert issubclass(exceptions.EsiosHTTPError, exceptions.EsiosError)

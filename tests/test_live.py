@@ -1,17 +1,17 @@
-"""Live smoke test against the real ESIOS API (run with ``pytest -m live``; needs ``ESIOS_TOKEN``)."""
+"""This module is a live smoke test against the real ESIOS API (run with ``pytest -m live``; needs ``ESIOS_TOKEN``)."""
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import os
+import os  # For the ESIOS_TOKEN variable
 
-import pytest
+import pytest  # For the live marker and skip
 
-from pyesios import EsiosClient
+from pyesios import EsiosClient  # For the client under test
 
 
 @pytest.mark.live
 def test_live_day_ahead_restriction_cost() -> None:
-    """Indicator 884 returns daily values for January 2024."""
+    """This function checks that indicator 884 returns daily values for January 2024."""
     if not os.environ.get("ESIOS_TOKEN"):
         pytest.skip("ESIOS_TOKEN is not set")
     frame = EsiosClient().indicator(

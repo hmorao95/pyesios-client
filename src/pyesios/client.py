@@ -1,5 +1,5 @@
 """
-A thin, dependency-light client for the ESIOS API.
+This module provides a thin, dependency-light client for the ESIOS API.
 
 ESIOS (``https://api.esios.ree.es``) is the public information system of the
 Spanish transmission system operator, Red Eléctrica de España. Its
@@ -8,40 +8,50 @@ Spanish transmission system operator, Red Eléctrica de España. Its
 variable or passed to :class:`EsiosClient`; it is never written to disk.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import calendar
-import dataclasses
-import json
-import math
-import os
-import re
-import urllib.parse
-from typing import TYPE_CHECKING, Any, Literal, overload, override
-
-import pandas as pd
-import requests
-from wrapkit.client import BaseClient
-from wrapkit.http import RateLimit, RetryPolicy
-from wrapkit.log import package_logger
-
-from pyesios._frames import as_polars as as_polars_frame
-from pyesios._frames import (
-    finish_tidy,
-    new_rows,
-    period_start,
-    update_csv_file,
-    write_parquet,
+import calendar  # For the last day of a month
+import dataclasses  # For copying the retry policy with new settings
+import json  # For decoding the JSON answers
+import math  # For the uncapped retry wait
+import os  # For the ESIOS_TOKEN environment variable
+import re  # For the year, quarter and month patterns
+import urllib.parse  # For checking the base URL's scheme and host
+from typing import (
+    TYPE_CHECKING,  # For imports needed only by the type checker
+    Any,  # For the decoded JSON and pass-through arguments
+    Literal,  # For the as_dataframe flags of the overloads
+    overload,  # For the signatures that depend on as_dataframe
+    override,  # For the BaseClient hooks this client replaces
 )
-from pyesios.exceptions import EsiosAuthError, EsiosError, EsiosHTTPError
+
+import pandas as pd  # For the returned data frames
+import requests  # For the session and the network errors retried
+from wrapkit.client import BaseClient  # For the shared HTTP client base
+from wrapkit.http import RateLimit, RetryPolicy  # For the rate limit and retries
+from wrapkit.log import package_logger  # For the package logger
+
+from pyesios._frames import as_polars as as_polars_frame  # For the polars output
+from pyesios._frames import (
+    finish_tidy,  # For the tidy shape
+    new_rows,  # For the rows new_observations returns
+    period_start,  # For the tidy ``date`` column
+    update_csv_file,  # For update_csv
+    write_parquet,  # For to_parquet
+)
+from pyesios.exceptions import (
+    EsiosAuthError,  # For a missing or rejected token
+    EsiosError,  # For network and request errors
+    EsiosHTTPError,  # For HTTP error answers
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
-    from datetime import date
-    from pathlib import Path
+    from collections.abc import Iterable  # For the geo_ids hint
+    from datetime import date  # For date arguments
+    from pathlib import Path  # For the Parquet and CSV path hints
 
-    import polars as pl
-    from wrapkit.http import GiveUpEvent, RetryEvent
+    import polars as pl  # For the polars return type
+    from wrapkit.http import GiveUpEvent, RetryEvent  # For the retry hook events
 
 #: Dimension columns of the tidy shape (see :meth:`EsiosClient.indicator`).
 TIDY_DIMENSIONS = ("indicator_id", "geo_id", "geo_name")
@@ -113,7 +123,7 @@ _log = package_logger("pyesios")
 
 def _period_bounds(text: str) -> tuple[str, str] | None:
     """
-    Return the first and last day of a year, quarter or month.
+    This function returns the first and last day of a year, quarter or month.
 
     Args:
         text (str): ``YYYY``, ``YYYY-Qn`` (or ``YYYYQn``) or ``YYYY-MM``.
@@ -141,7 +151,7 @@ def _period_bounds(text: str) -> tuple[str, str] | None:
 
 def _fmt(value: str | date, *, end_of_day: bool) -> str:
     """
-    Coerce a date or datetime into the ISO string ESIOS expects.
+    This function coerces a date or datetime into the ISO string ESIOS expects.
 
     Both bounds are inclusive. A bare ``YYYY-MM-DD`` gains a time of day, so an
     end date covers the whole day. A year (``2005``), quarter (``2005-Q2`` or
@@ -170,7 +180,7 @@ def _fmt(value: str | date, *, end_of_day: bool) -> str:
 
 def _clean_token(token: str | None) -> str | None:
     """
-    Strip a token's surrounding whitespace and refuse control characters.
+    This function strips a token's surrounding whitespace and refuses control characters.
 
     A token read from a ``.env`` file saved with Windows line endings ends in a
     carriage return; sent as is, ``requests`` rejects the header with an error
@@ -197,7 +207,7 @@ def _clean_token(token: str | None) -> str | None:
 
 def _request_error(exc: BaseException, token: str | None) -> EsiosError:
     """
-    Return the EsiosError for a ``requests`` error, without the token.
+    This function returns the EsiosError for a ``requests`` error, without the token.
 
     An ``InvalidHeader`` quotes the header value, which can be the token, so
     for it (and for any error whose text holds the token) the message names
@@ -222,7 +232,7 @@ def _request_error(exc: BaseException, token: str | None) -> EsiosError:
 
 class EsiosClient(BaseClient):
     """
-    Client for the ESIOS API.
+    This class is the client for the ESIOS API.
 
     Every request goes through :meth:`raw`, which adds the token header. The
     session, User-Agent, timeout, retries, token masking and the throttle that
@@ -292,7 +302,7 @@ class EsiosClient(BaseClient):
         session: requests.Session | None = None,
     ) -> None:
         """
-        Store the settings; see the class docstring for the arguments.
+        This method stores the settings; see the class docstring for the arguments.
 
         Raises:
             ValueError: If ``base_url`` is not an ``http`` or ``https`` URL,
@@ -326,7 +336,7 @@ class EsiosClient(BaseClient):
     @override
     def _user_agent(self) -> str:
         """
-        Return the package's User-Agent, ``esios-api (+<project URL>)``.
+        This method returns the package's User-Agent, ``esios-api (+<project URL>)``.
 
         Returns:
             str: The User-Agent sent unless a caller's session has its own.
@@ -336,7 +346,7 @@ class EsiosClient(BaseClient):
     @override
     def _throttle_key(self) -> str:
         """
-        Return the key the throttle shares its request history under.
+        This method returns the key the throttle shares its request history under.
 
         Returns:
             str: The base URL's network location (host and any port): one
@@ -347,7 +357,7 @@ class EsiosClient(BaseClient):
     @override
     def _retry_policy(self) -> RetryPolicy:
         """
-        Return the retry rules for the current ``max_retries`` and ``retry_backoff``.
+        This method returns the retry rules for the current ``max_retries`` and ``retry_backoff``.
 
         Returns:
             RetryPolicy: HTTP 429, 500, 502, 503 and 504 and network errors
@@ -368,7 +378,7 @@ class EsiosClient(BaseClient):
     @override
     def _repr_fields(self) -> dict[str, object]:
         """
-        Return what ``repr`` shows: the base URL, whether a token is set, the timeout.
+        This method returns what ``repr`` shows: the base URL, whether a token is set, the timeout.
 
         Returns:
             dict[str, object]: ``base_url``, then ``api_key`` (``set`` or
@@ -379,7 +389,7 @@ class EsiosClient(BaseClient):
     # -- low level ---------------------------------------------------------
     def _headers_for_request(self) -> dict[str, str]:
         """
-        Build the request headers other than the token (BaseClient adds it).
+        This method builds the request headers other than the token (BaseClient adds it).
 
         Returns:
             dict[str, str]: The headers ESIOS expects.
@@ -398,7 +408,7 @@ class EsiosClient(BaseClient):
 
     def raw(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """
-        GET an arbitrary ESIOS path and return the decoded JSON ``dict``.
+        This method GETs an arbitrary ESIOS path and returns the decoded JSON ``dict``.
 
         Every attempt, retries included, first waits its turn on the client's
         throttle. HTTP 429 and 5xx answers and network errors are retried
@@ -441,7 +451,7 @@ class EsiosClient(BaseClient):
         body: object = None,
     ) -> None:
         """
-        Log a request at DEBUG: the method and the full URL.
+        This method logs a request at DEBUG: the method and the full URL.
 
         Args:
             method (str): The HTTP method.
@@ -458,7 +468,7 @@ class EsiosClient(BaseClient):
         self, resp: requests.Response, label: str, seconds: float
     ) -> str:
         """
-        Return the DEBUG answer line: ``HTTP <status> in <seconds>s``.
+        This method returns the DEBUG answer line: ``HTTP <status> in <seconds>s``.
 
         Args:
             resp (requests.Response): The answer.
@@ -474,7 +484,7 @@ class EsiosClient(BaseClient):
     @override
     def _on_retry(self, event: RetryEvent) -> None:
         """
-        Log a retry at WARNING: ``<reason>; retrying in <s>s (attempt <n> of <total>)``.
+        This method logs a retry at WARNING: ``<reason>; retrying in <s>s (attempt <n> of <total>)``.
 
         Args:
             event (RetryEvent): The retry; the reason is ``HTTP <status>`` or
@@ -496,7 +506,7 @@ class EsiosClient(BaseClient):
     @override
     def _on_give_up(self, event: GiveUpEvent) -> None:
         """
-        Note, without logging, a ``Retry-After`` too long to wait out.
+        This method notes, without logging, a ``Retry-After`` too long to wait out.
 
         Called on any attempt, the last included (``event.last``, which
         ``give_up_on_last`` asks for). The answer then goes to
@@ -510,7 +520,7 @@ class EsiosClient(BaseClient):
     @override
     def _no_attempts(self, label: str) -> Exception:
         """
-        Return the error for a negative ``max_retries``: no request is sent.
+        This method returns the error for a negative ``max_retries``: no request is sent.
 
         Args:
             label (str): The request's name (unused).
@@ -525,7 +535,7 @@ class EsiosClient(BaseClient):
     @override
     def _transport_error(self, exc: BaseException, label: str) -> BaseException:
         """
-        Return the error for a request that could not be sent.
+        This method returns the error for a request that could not be sent.
 
         Args:
             exc (BaseException): The error ``requests`` raised: a network
@@ -541,7 +551,7 @@ class EsiosClient(BaseClient):
     @override
     def _check(self, resp: requests.Response, label: str) -> None:
         """
-        Raise the package's error for an HTTP error answer.
+        This method raises the package's error for an HTTP error answer.
 
         Args:
             resp (requests.Response): The final answer.
@@ -582,7 +592,7 @@ class EsiosClient(BaseClient):
         self, text: str | None = None, *, as_dataframe: bool = True
     ) -> pd.DataFrame | list[dict[str, Any]]:
         """
-        List indicators, optionally filtered by a free-text ``text`` search.
+        This method lists indicators, optionally filtered by a free-text ``text`` search.
 
         Args:
             text (str | None): Free-text filter on the indicator names.
@@ -617,7 +627,7 @@ class EsiosClient(BaseClient):
         self, text: str, *, as_dataframe: bool = True
     ) -> pd.DataFrame | list[dict[str, Any]]:
         """
-        Search the indicator catalog by name (e.g. ``"restricciones"``).
+        This method searches the indicator catalog by name (e.g. ``"restricciones"``).
 
         Args:
             text (str): Free-text filter on the indicator names.
@@ -699,7 +709,7 @@ class EsiosClient(BaseClient):
         **extra: Any,
     ) -> pd.DataFrame | dict[str, Any] | pl.DataFrame:
         """
-        Fetch one indicator's time series.
+        This method fetches one indicator's time series.
 
         With ``tidy=True`` the result is a long DataFrame with exactly the
         columns ``date``, ``indicator_id``, ``geo_id``, ``geo_name``,
@@ -785,7 +795,7 @@ class EsiosClient(BaseClient):
     # -- files and incremental updates -------------------------------------
     def _frame(self, indicator_id: int | str, **kwargs: Any) -> pd.DataFrame:
         """
-        Fetch an indicator as a pandas DataFrame (default or tidy shape).
+        This method fetches an indicator as a pandas DataFrame (default or tidy shape).
 
         Args:
             indicator_id (int | str): Numeric ESIOS indicator id.
@@ -808,7 +818,7 @@ class EsiosClient(BaseClient):
         self, path: str | Path, indicator_id: int | str, **kwargs: Any
     ) -> Path:
         """
-        Fetch an indicator and write it to a Parquet file in one step.
+        This method fetches an indicator and writes it to a Parquet file in one step.
 
         Args:
             path (str | Path): Destination ``.parquet`` path.
@@ -830,7 +840,7 @@ class EsiosClient(BaseClient):
         **kwargs: Any,
     ) -> pd.DataFrame:
         """
-        Fetch only the values missing from an already-extracted set.
+        This method fetches only the values missing from an already-extracted set.
 
         ``existing`` is a DataFrame or a CSV path in the same shape as the fetch
         (default or ``tidy=True``). Rows are matched on every column except
@@ -855,7 +865,7 @@ class EsiosClient(BaseClient):
         self, path: str | Path, indicator_id: int | str, **kwargs: Any
     ) -> pd.DataFrame:
         """
-        Incrementally update a CSV of indicator values.
+        This method incrementally updates a CSV of indicator values.
 
         The first run writes the full extract. Later runs read the file, fetch
         again, upsert on the row key (every column but ``value``/``unit``),
@@ -877,7 +887,7 @@ class EsiosClient(BaseClient):
 
 def _unit(ind: dict[str, Any]) -> str | None:
     """
-    Return an indicator's unit (the name of its first ``magnitud``).
+    This function returns an indicator's unit (the name of its first ``magnitud``).
 
     Args:
         ind (dict[str, Any]): The raw ``indicator`` object.
@@ -896,7 +906,7 @@ def _to_tidy(
     ind: dict[str, Any], indicator_id: int | str, time_trunc: str | None
 ) -> pd.DataFrame:
     """
-    Reshape a raw indicator into the tidy long format.
+    This function reshapes a raw indicator into the tidy long format.
 
     Args:
         ind (dict[str, Any]): The raw ``indicator`` object.
@@ -911,7 +921,12 @@ def _to_tidy(
     values = pd.DataFrame(ind.get("values", []))
 
     def column(name: str) -> pd.Series:
-        """Return a value column, or an all-missing one if absent."""
+        """
+        This function returns a value column, or an all-missing one if absent.
+
+        Returns:
+            pd.Series: The ``values`` column, or all ``None`` if it is absent.
+        """
         if name in values.columns:
             return values[name]
         return pd.Series([None] * len(values), index=values.index, dtype=object)

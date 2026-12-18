@@ -1,22 +1,22 @@
 """
-A fake ESIOS behind ``responses``, and canned answers, for the tests.
+This module provides a fake ESIOS behind ``responses``, and canned answers, for the tests.
 
 :class:`FakeApi` stands in for ESIOS and records each request; :func:`install`
 serves it for every GET. The payloads are synthetic: the layout of ESIOS
 answers with made-up values.
 """
 
-from __future__ import annotations
+from __future__ import annotations  # For postponed evaluation of annotations
 
-import json
-import re
-from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
+import json  # For the fake's JSON bodies
+import re  # For matching every URL
+from dataclasses import dataclass  # For the Status answer type
+from pathlib import Path  # For the repository root
+from typing import Any  # For the canned JSON payload hints
 
-import requests
-import responses
-from wrapkit import http as wrapkit_http
+import requests  # For the recorded prepared requests
+import responses  # For registering the fake ESIOS callback
+from wrapkit import http as wrapkit_http  # For the real throttle wait
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -41,7 +41,7 @@ CATALOG_PAYLOAD: dict[str, Any] = {
 
 @dataclass(frozen=True)
 class Status:
-    """An HTTP error answer: a status code and an (optional) body."""
+    """This class is an HTTP error answer: a status code and an (optional) body."""
 
     code: int
     body: str = ""
@@ -53,7 +53,7 @@ Item = dict[str, Any] | Status | Exception
 
 class FakeApi:
     """
-    A ``responses`` callback standing in for ESIOS that records each request.
+    This class is a ``responses`` callback standing in for ESIOS that records each request.
 
     Each call pops the next queued item (the last one repeats): a dict is
     answered as a 200 JSON body, a :class:`Status` as that HTTP error, and an
@@ -61,7 +61,7 @@ class FakeApi:
     """
 
     def __init__(self, *items: Item) -> None:
-        """Queue the answers to hand out, in order."""
+        """This method queues the answers to hand out, in order."""
         self.items = list(items)
         self.requests: list[requests.PreparedRequest] = []
         self.urls: list[str] = []
@@ -69,7 +69,7 @@ class FakeApi:
     def __call__(
         self, request: requests.PreparedRequest
     ) -> tuple[int, dict[str, str], str]:
-        """Record the request and return or raise the next answer."""
+        """This method records the request and returns or raises the next answer."""
         self.requests.append(request)
         self.urls.append(str(request.url))
         item = self.items.pop(0) if len(self.items) > 1 else self.items[0]
@@ -80,7 +80,7 @@ class FakeApi:
         return 200, {"Content-Type": "application/json"}, json.dumps(item)
 
     def timeout(self, index: int = 0) -> object:
-        """Return the ``timeout`` that request ``index`` was sent with."""
+        """This method returns the ``timeout`` that request ``index`` was sent with."""
         # responses stores the keyword arguments of each send on the request.
         return vars(self.requests[index])["req_kwargs"]["timeout"]
 
@@ -90,12 +90,12 @@ REAL_WAIT = wrapkit_http.Throttle.wait
 
 
 def http_error(code: int) -> Status:
-    """Build an HTTP error answer with the given status code."""
+    """This function builds an HTTP error answer with the given status code."""
     return Status(code)
 
 
 def install(*items: Item) -> FakeApi:
-    """Serve ``items`` for every GET (replacing any earlier fake) and return it."""
+    """This function serves ``items`` for every GET (replacing any earlier fake) and returns it."""
     fake = FakeApi(*items)
     responses.reset()
     responses.add_callback(responses.GET, re.compile(r"https?://.*"), callback=fake)
@@ -105,7 +105,7 @@ def install(*items: Item) -> FakeApi:
 def hourly_payload(
     *values: float, geo_name: str | None = "Península"
 ) -> dict[str, Any]:
-    """An hourly indicator payload with one value per hour from 2024-01-01."""
+    """This function returns an hourly indicator payload with one value per hour from 2024-01-01."""
     rows: list[dict[str, Any]] = []
     for hour, value in enumerate(values):
         for geo_id in (8742, 8741):
