@@ -21,7 +21,7 @@ dependencies = [
     "pyarrow>=15.0",
     "requests>=2.34.2",
     # Shared plumbing (logging, redaction, CLI helpers, frames).
-    "wrapkit>=0.7,<0.8",
+    "wrapkit>=0.8,<0.9",
 ]
 
 [project.urls]
