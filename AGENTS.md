@@ -28,7 +28,7 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [wrapkit](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.8,<0.9` in `pyproject.toml`: the client
+required from PyPI as `wrapkit>=0.9,<0.10` in `pyproject.toml`: the client
 base class (`BaseClient`: session, User-Agent, timeout, throttle, retries and
 token masking), the package logger and token redaction filter, CLI logging,
 `main()` (via `wrapkit.cli.run`, which also pins a bare `--tidy`), `outputs/`
@@ -114,20 +114,26 @@ codespell back to the versions in `uv.lock` if it moved them past those.
   its masking. Every request goes through `EsiosClient.raw`, which builds the
   URL and the `Accept` and `Content-Type` headers and calls `_send`. The
   API's own behaviour is declared through BaseClient's documented hooks,
-  never by overriding its private methods: `_retry_policy`
-  (`retry_backoff ** k` seconds, no jitter, a numeric `Retry-After` on a 429
-  or 503 waited out in full instead, rebuilt for every request from
-  `max_retries` and `retry_backoff`), `_on_retry` (the
-  WARNING line `<reason>; retrying in <s>s (attempt <n> of <total>)`),
-  `_on_give_up` (silent: `_check`'s message says it), `_no_attempts` (a
-  negative `max_retries` sends nothing), `_check` (401 and the other HTTP
-  errors), `_transport_error` (an `EsiosError` that never quotes the token),
-  `_announce`, `_on_answer` and `_attempt_guard` (the DEBUG request and
-  answer lines), `_user_agent`, `_throttle_key` and `_repr_fields`. The
-  constructor also puts the User-Agent on a session it creates, as before. `raw`
-  re-raises a transport error without its link (`__context__`) to the
-  `requests` error, whose text may quote the token. Do not mount a urllib3
-  `Retry` on the adapter. Catch `requests` exceptions, not `urllib` ones.
+  never by overriding its private methods: `_retry_policy` (a plain
+  `RetryPolicy` whose `growth` is `retry_backoff`: `retry_backoff ** k`
+  seconds, no jitter, no cap, a numeric `Retry-After` on a 429 or 503 waited
+  out in full instead; a `retry_backoff` that is not positive raises
+  `ValueError`), `_on_retry` (the WARNING line
+  `<reason>; retrying in <s>s (attempt <n> of <total>)`), `_on_give_up`
+  (silent: it notes the give-up, on any attempt, for `_check`'s message),
+  `_no_attempts` (a negative `max_retries` sends nothing), `_check` (401 and
+  the other HTTP errors), `_transport_error` (an `EsiosError` that never
+  quotes the token), `_announce` and `_describe_answer` (the DEBUG request
+  and answer lines), `_user_agent`, `_throttle_key` and `_repr_fields`; and
+  its settings: `live_retry_policy` (the rules are rebuilt for every request,
+  so a changed `max_retries` or `retry_backoff` applies),
+  `session_user_agent` (a session the client creates carries the
+  User-Agent in its headers) and `give_up_on_last` (`_on_give_up` is called
+  on the last attempt too, which wrapkit does not do by default). wrapkit
+  raises a transport error with neither a cause nor a context, so the
+  `requests` error, whose text may quote the token, is not reachable from
+  it; the tests check that. Do not mount a urllib3 `Retry` on the adapter.
+  Catch `requests` exceptions, not `urllib` ones.
   `base_url` must be `http(s)`; keep that check.
 - **No cache**: the client keeps no disk cache of API answers (owner
   decision, 2026-12-05: provider terms restrict storing their content), so

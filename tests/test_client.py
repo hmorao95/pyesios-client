@@ -517,12 +517,17 @@ def test_close_leaves_a_caller_session_open() -> None:
 
 @pytest.mark.parametrize(
     ("retry_backoff", "waits"),
-    [(2.0, [1.0, 2.0, 4.0]), (3.0, [1.0, 3.0, 9.0]), (0.5, [1.0, 0.5, 0.25])],
+    [
+        (2.0, [1.0, 2.0, 4.0]),
+        (3.0, [1.0, 3.0, 9.0]),
+        (0.5, [1.0, 0.5, 0.25]),
+        (10.0, [1.0, 10.0, 100.0]),
+    ],
 )
 def test_backoff_is_a_power_of_retry_backoff(
     no_sleep: list[float], retry_backoff: float, waits: list[float]
 ) -> None:
-    """Retry number ``k + 1`` waits ``retry_backoff ** k`` seconds, without jitter."""
+    """Retry number ``k + 1`` waits ``retry_backoff ** k`` seconds, no jitter or cap."""
     fake = install(
         http_error(500), http_error(502), requests.ConnectionError("down"), {}
     )
@@ -546,6 +551,32 @@ def test_retry_settings_changed_later_apply(no_sleep: list[float]) -> None:
     client.indicators()
     assert len(fake.requests) == 3
     assert no_sleep == [1.0, 3.0]
+
+
+@pytest.mark.parametrize("retry_backoff", [0.0, -2.0, float("nan")])
+def test_backoff_must_be_positive(retry_backoff: float) -> None:
+    """A ``retry_backoff`` that is not positive is refused, then or later."""
+    fake = install(CATALOG_PAYLOAD)
+    with pytest.raises(ValueError, match=r"^retry_backoff must be positive, got "):
+        EsiosClient(token="dummy", retry_backoff=retry_backoff)
+    client = EsiosClient(token="dummy")
+    client.retry_backoff = retry_backoff
+    with pytest.raises(ValueError, match=r"^retry_backoff must be positive, got "):
+        client.indicators()
+    assert not fake.requests
+
+
+def test_give_up_is_named_only_for_its_own_answer() -> None:
+    """A later error answer gets no "not retrying" for an earlier give-up."""
+    client = EsiosClient(token="dummy", max_retries=0)
+    install(Status(503, headers={"Retry-After": "600"}))
+    with pytest.raises(EsiosHTTPError, match=r"retry after 600 s; not retrying$"):
+        client.indicators()
+    install(Status(503, headers={"Retry-After": "60"}))
+    with pytest.raises(
+        EsiosHTTPError, match=r"^ESIOS returned HTTP 503 for \S+/indicators$"
+    ):
+        client.indicators()
 
 
 def test_long_retry_after_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
@@ -593,12 +624,18 @@ def test_network_error_keeps_no_link_to_the_original() -> None:
 
 
 def test_every_answer_is_logged(caplog: pytest.LogCaptureFixture) -> None:
-    """Each answer, a retried one included, gets a DEBUG status and timing line."""
+    """Each answer, a retried one included, gets one DEBUG status and timing line."""
     install(http_error(503), CATALOG_PAYLOAD)
     with caplog.at_level(logging.DEBUG, logger="pyesios"):
         EsiosClient(token="dummy").indicators()
-    assert re.search(r"HTTP 503 in \d+\.\d\ds$", caplog.text, re.MULTILINE)
-    assert re.search(r"HTTP 200 in \d+\.\d\ds$", caplog.text, re.MULTILINE)
+    answers = [
+        r.getMessage()
+        for r in caplog.records
+        if r.levelno == logging.DEBUG and r.getMessage().startswith("HTTP ")
+    ]
+    assert len(answers) == 2
+    assert re.fullmatch(r"HTTP 503 in \d+\.\d\ds", answers[0])
+    assert re.fullmatch(r"HTTP 200 in \d+\.\d\ds", answers[1])
     assert re.search(
         r"GET https://api.esios.ree.es/indicators$", caplog.text, re.MULTILINE
     )

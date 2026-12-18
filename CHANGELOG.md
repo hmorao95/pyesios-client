@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- Require wrapkit 0.9 (`wrapkit>=0.9,<0.10`).
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - `EsiosClient` is built on wrapkit's `BaseClient`, which now provides the
   session handling, the User-Agent, the timeout, the throttle, the retry loop
@@ -30,14 +31,26 @@ and this project adheres to [Semantic Versioning](https://semver.org).
     `requests` error chained as its cause; a network error whose text quotes
     the token now gets the message that names only the error type, as other
     request errors already did;
-  - every answer also gets wrapkit's DEBUG line
-    (`HTTP 200 for https://api.esios.ree.es/indicators in 0.12s`) next to the
-    client's own `HTTP 200 in 0.12s`;
   - a caller's session that still has requests' default User-Agent
     (`python-requests/x.y`) now sends the package's instead; a caller's
     session with a User-Agent of its own keeps it;
   - with a negative `max_retries` the DEBUG request line is no longer logged
     before the `EsiosError`.
+- The client uses what wrapkit 0.9 adds in place of its own code: the backoff
+  is a plain `RetryPolicy` whose `growth` is `retry_backoff` (0.9 accepts one
+  below 1), the retry rules are rebuilt for every request by
+  `live_retry_policy`, the session the client creates gets the User-Agent
+  through `session_user_agent`, the DEBUG answer line (`HTTP 200 in 0.12s`)
+  is worded by `_describe_answer`, so it is no longer logged next to
+  wrapkit's own, and the "not retrying" in the error for a `Retry-After`
+  over 120 s comes from the give-up wrapkit reports, on the last attempt
+  too (`give_up_on_last`). `raw` no longer unlinks a transport error from
+  the `requests` error by hand: wrapkit 0.9 raises it with neither a cause
+  nor a context. Waits, retries, log lines and errors are otherwise
+  unchanged. One difference: a `retry_backoff` of 0 or less (or NaN) now
+  raises `ValueError` when the client is created, or at the next request
+  when it is set later; it used to be accepted, with odd waits after the
+  first 1 s (a negative one failed the request).
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`
