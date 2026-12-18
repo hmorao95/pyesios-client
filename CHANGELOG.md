@@ -10,6 +10,34 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 ### Changed
 
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
+- `EsiosClient` is built on wrapkit's `BaseClient`, which now provides the
+  session handling, the User-Agent, the timeout, the throttle, the retry loop
+  and the `x-api-key` header with its masking; the hand-written retry loop is
+  gone. The backoff (`retry_backoff ** k` seconds, no jitter, a numeric
+  `Retry-After` on a 429 or 503 waited out in full instead), the retry
+  WARNING lines, the error for a `Retry-After` over 120 s and the one for a
+  negative `max_retries` are kept through wrapkit 0.8's retry hooks. The
+  constructor, `raw`, the data methods, the exceptions and their messages,
+  the documented log lines, the rate limit and the CLI are unchanged. Small
+  differences:
+  - `repr(client)` reads
+    `EsiosClient(base_url='https://api.esios.ree.es', api_key=set, timeout=90)`
+    instead of the default object `repr`;
+  - the client gains `close()`, `with` support, and `user_agent`, `retries`
+    and `connect_timeout` attributes; `session` is a property, still
+    assignable;
+  - an `EsiosError` for a request that could not be sent no longer has the
+    `requests` error chained as its cause; a network error whose text quotes
+    the token now gets the message that names only the error type, as other
+    request errors already did;
+  - every answer also gets wrapkit's DEBUG line
+    (`HTTP 200 for https://api.esios.ree.es/indicators in 0.12s`) next to the
+    client's own `HTTP 200 in 0.12s`;
+  - a caller's session that still has requests' default User-Agent
+    (`python-requests/x.y`) now sends the package's instead; a caller's
+    session with a User-Agent of its own keeps it;
+  - with a negative `max_retries` the DEBUG request line is no longer logged
+    before the `EsiosError`.
 - Require wrapkit 0.7 (`wrapkit>=0.7,<0.8`).
 - Require wrapkit 0.6 (`wrapkit>=0.6,<0.7`), whose `write_frame`
   refuses Excel output to a `.xls` name instead of writing an `.xlsx`

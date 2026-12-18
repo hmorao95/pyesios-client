@@ -11,17 +11,21 @@ variable or passed to :class:`EsiosClient`; it is never written to disk.
 from __future__ import annotations
 
 import calendar
+import contextlib
+import dataclasses
 import json
+import math
 import os
 import re
 import time
 import urllib.parse
-from typing import TYPE_CHECKING, Any, Literal, NoReturn, overload
+from typing import TYPE_CHECKING, Any, Literal, overload, override
 
 import pandas as pd
 import requests
-from wrapkit.http import RateLimit, RetryPolicy, Throttle
-from wrapkit.log import RedactFilter, package_logger
+from wrapkit.client import BaseClient
+from wrapkit.http import RateLimit, RetryPolicy
+from wrapkit.log import package_logger
 
 from pyesios._frames import as_polars as as_polars_frame
 from pyesios._frames import (
@@ -34,11 +38,12 @@ from pyesios._frames import (
 from pyesios.exceptions import EsiosAuthError, EsiosError, EsiosHTTPError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Generator, Iterable
     from datetime import date
     from pathlib import Path
 
     import polars as pl
+    from wrapkit.http import GiveUpEvent, RetryEvent
 
 #: Dimension columns of the tidy shape (see :meth:`EsiosClient.indicator`).
 TIDY_DIMENSIONS = ("indicator_id", "geo_id", "geo_name")
@@ -61,23 +66,71 @@ RATE_LIMIT = RateLimit(
         "read 2026-12-05)"
     ),
 )
-# Reads a numeric ``Retry-After`` on a 429 or 503. A wait it gives is honoured
-# in full up to ``max_retry_after`` (120 s); a longer one is not retried.
-_RETRY_AFTER = RetryPolicy()
-_ALLOWED_SCHEMES = ("http", "https")
-
-# Sent by every session the client creates. A caller's ``session=`` is used as
-# passed, its headers untouched.
-_USER_AGENT = "esios-api (+https://github.com/hmorao95/esios-api)"
-
-# Transient transport failures worth retrying (where ``urllib``'s ``URLError``
-# and socket errors were caught before). A connect timeout is a
-# ``ConnectionError`` too; a read timeout only a ``Timeout``.
+# The network errors worth retrying (where ``urllib``'s ``URLError`` and socket
+# errors were caught before). A connect timeout, and a failed certificate check,
+# is a ``ConnectionError`` too; a read timeout only a ``Timeout``.
 _NETWORK_ERRORS = (
     requests.ConnectionError,
     requests.Timeout,
     requests.exceptions.ChunkedEncodingError,
 )
+
+
+@dataclasses.dataclass(frozen=True)
+class _PowerBackoff(RetryPolicy):
+    """
+    The client's retry rules: a backoff of ``base ** k`` seconds, no jitter.
+
+    Retry number ``k + 1`` waits ``base ** k`` seconds (1, 2, 4, ... with the
+    default ``retry_backoff=2.0``), with no cap and no jitter. A numeric
+    ``Retry-After`` on a 429 or 503 replaces that wait and is waited out in
+    full; one longer than ``max_retry_after`` (120 s) ends the retries.
+    ``RetryPolicy.growth`` cannot express this for a ``base`` below 1, which
+    the constructor accepts, so :meth:`wait` computes the power itself.
+
+    Attributes:
+        base (float): The ``retry_backoff`` the client was given.
+    """
+
+    base: float = 2.0
+
+    @override
+    def wait(
+        self, attempt: int, status: int | None = None, retry_after: str | None = None
+    ) -> float:
+        """
+        Return how long to wait after failed attempt ``attempt``.
+
+        Args:
+            attempt (int): The attempt that just failed, starting at 1.
+            status (int | None): Its HTTP status, or ``None`` for a network
+                error.
+            retry_after (str | None): Its ``Retry-After`` header, if any.
+
+        Returns:
+            float: The server's numeric ``Retry-After`` if it sent one, else
+            ``base ** (attempt - 1)``.
+        """
+        seconds = self.retry_after(status, retry_after)
+        return self.base ** (attempt - 1) if seconds is None else seconds
+
+
+# HTTP 429 and 5xx answers and the network errors above are retried. A numeric
+# ``Retry-After`` on a 429 or 503 is honoured in full up to ``max_retry_after``
+# (120 s); a longer one is not retried.
+_RETRY_POLICY = _PowerBackoff(
+    max_retries=3,
+    statuses=_RETRYABLE_STATUS,
+    jitter=False,
+    max_wait=math.inf,
+    transport_errors=_NETWORK_ERRORS,
+    retry_certificate_errors=True,
+)
+_ALLOWED_SCHEMES = ("http", "https")
+
+# Carried by every session the client creates, and sent in place of requests'
+# default on a caller's ``session=``; a User-Agent of the caller's own is kept.
+_USER_AGENT = "esios-api (+https://github.com/hmorao95/esios-api)"
 
 # Start/end text at year, quarter or month precision; see ``_fmt``.
 _YEAR = re.compile(r"(\d{4})")
@@ -87,17 +140,11 @@ _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
 # The package logger. As a library it only emits records; its NullHandler keeps
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
 # attaches a handler, e.g. ``logging.getLogger("pyesios").setLevel("DEBUG")``.
+# The token travels only in the ``x-api-key`` header, never in a URL; BaseClient
+# registers each client's token with its ``wrapkit.log.RedactFilter`` (tokens
+# shorter than eight characters are ignored, real ESIOS tokens have 64), which
+# masks it on this logger and on the HTTP loggers as a safety net.
 _log = package_logger("pyesios")
-
-# One redaction filter for the process. The token travels only in the
-# ``x-api-key`` header, never in a URL, so no query-parameter pattern is needed;
-# every token a client uses is registered on it (``_register_secret``; tokens
-# shorter than eight characters are ignored, real ESIOS tokens have 64) and
-# replaced with ``***`` wherever it appears. It sits on the package logger and
-# on the HTTP loggers (``urllib3.connectionpool`` and ``urllib3.util.retry``,
-# which log URLs at DEBUG, plus ``httpx``) as a safety net.
-_REDACT_FILTER = RedactFilter().install("pyesios")
-_register_secret = _REDACT_FILTER.register
 
 
 def _period_bounds(text: str) -> tuple[str, str] | None:
@@ -184,40 +231,40 @@ def _clean_token(token: str | None) -> str | None:
     return token or None
 
 
-def _raise_request_error(exc: requests.RequestException, token: str | None) -> NoReturn:
+def _request_error(exc: BaseException, token: str | None) -> EsiosError:
     """
-    Raise a non-transient ``requests`` error as EsiosError, without the token.
+    Return the EsiosError for a ``requests`` error, without the token.
 
     An ``InvalidHeader`` quotes the header value, which can be the token, so
     for it (and for any error whose text holds the token) the message names
-    only the exception type and keeps no link to the original. Any other error
-    keeps its text and is chained as the cause. Call it outside the ``except``
-    block that caught ``exc``, or the new error links back to it.
+    only the exception type. Any other error keeps its text.
 
     Args:
-        exc (requests.RequestException): The error ``requests`` raised.
+        exc (BaseException): The error ``requests`` raised.
         token (str | None): The client's token.
 
-    Raises:
-        EsiosError: Always.
+    Returns:
+        EsiosError: The error to raise.
     """
     detail = str(exc)
     if isinstance(exc, requests.exceptions.InvalidHeader) or (
         token and token in detail
     ):
         msg = f"ESIOS request failed ({type(exc).__name__}); check the token and the session settings."
-        raise EsiosError(msg)
+        return EsiosError(msg)
     msg = f"ESIOS request failed: {detail}"
-    raise EsiosError(msg) from exc
+    return EsiosError(msg)
 
 
-class EsiosClient:
+class EsiosClient(BaseClient):
     """
     Client for the ESIOS API.
 
-    Every request goes through :meth:`raw`, which adds the token header,
-    retries transient failures and spaces requests to stay within
-    :data:`RATE_LIMIT`. Nothing is cached: every call asks the API.
+    Every request goes through :meth:`raw`, which adds the token header. The
+    session, User-Agent, timeout, retries, token masking and the throttle that
+    spaces requests to stay within :data:`RATE_LIMIT` come from
+    :class:`wrapkit.client.BaseClient`. Nothing is cached: every call asks the
+    API.
 
     Args:
         token (str | None): The ESIOS API token. If omitted, the ``ESIOS_TOKEN``
@@ -246,6 +293,21 @@ class EsiosClient:
             second (a ``ValueError`` subclass from ``wrapkit.http``).
     """
 
+    distribution = "esios-api"
+    project_url = "https://github.com/hmorao95/esios-api"
+    default_base_url = DEFAULT_BASE_URL
+    default_timeout = 90.0
+    rate_limit = RATE_LIMIT
+    retry_policy = _RETRY_POLICY
+    logger = _log
+    error_class = EsiosError
+    key_env = "ESIOS_TOKEN"
+    key_header = "x-api-key"
+    # The answers are JSON, decoded from bytes; their encoding is left alone.
+    response_encoding = None
+    # A caller's session keeps its own User-Agent.
+    force_user_agent = False
+
     def __init__(
         self,
         token: str | None = None,
@@ -264,35 +326,85 @@ class EsiosClient:
             ValueError: If ``base_url`` is not an ``http`` or ``https`` URL, or
                 the token holds a control character inside it.
         """
-        self._token = _clean_token(token or os.environ.get("ESIOS_TOKEN"))
-        _register_secret(self._token)
-        self.base_url = base_url.rstrip("/")
+        # The token is checked first, as before: a control character in it is
+        # a ValueError whatever the other arguments.
+        clean = _clean_token(token or os.environ.get("ESIOS_TOKEN"))
+        root = base_url.rstrip("/")
         # Only web URLs: fail early with a clear message for anything else.
-        if urllib.parse.urlsplit(self.base_url).scheme not in _ALLOWED_SCHEMES:
+        if urllib.parse.urlsplit(root).scheme not in _ALLOWED_SCHEMES:
             msg = f"base_url must be an http(s) URL, got {base_url!r}"
             raise ValueError(msg)
-        self.timeout = timeout
+        # Read by _retry_policy, for every request.
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
         self.throttle = throttle
-        # One budget per host, shared with every other client in the process.
-        self._throttle = Throttle(
-            1.0 / throttle if throttle else None,
-            _log,
-            limit=RATE_LIMIT,
-            key=urllib.parse.urlsplit(self.base_url).netloc,
+        # Seconds the last attempt's send took, for the DEBUG answer line.
+        self._elapsed = 0.0
+        super().__init__(
+            # "" rather than None: the environment has been read already.
+            api_key=clean or "",
+            base_url=root,
+            timeout=timeout,
+            session=session,
+            requests_per_second=1.0 / throttle if throttle else None,
         )
         if session is None:
-            session = requests.Session()
-            # Assign rather than ``setdefault``: a fresh session already carries
-            # requests' own ``python-requests/x.y`` User-Agent.
-            session.headers["User-Agent"] = _USER_AGENT
-        self.session = session
+            # The session the client creates carries the User-Agent itself,
+            # as before (BaseClient would otherwise add it to each request).
+            self.session.headers["User-Agent"] = self.user_agent
+
+    # -- settings ----------------------------------------------------------
+    @override
+    def _user_agent(self) -> str:
+        """
+        Return the package's User-Agent, ``esios-api (+<project URL>)``.
+
+        Returns:
+            str: The User-Agent sent unless a caller's session has its own.
+        """
+        return _USER_AGENT
+
+    @override
+    def _throttle_key(self) -> str:
+        """
+        Return the key the throttle shares its request history under.
+
+        Returns:
+            str: The base URL's network location (host and any port): one
+            budget per host, shared with every other client in the process.
+        """
+        return urllib.parse.urlsplit(self.base_url).netloc
+
+    @override
+    def _retry_policy(self) -> RetryPolicy:
+        """
+        Return the retry rules for the current ``max_retries`` and ``retry_backoff``.
+
+        Returns:
+            RetryPolicy: HTTP 429, 500, 502, 503 and 504 and network errors
+            are retried up to ``max_retries`` times, retry number ``k + 1``
+            waiting ``retry_backoff ** k`` seconds, or a 429's or 503's
+            numeric ``Retry-After`` in full (see :class:`_PowerBackoff`).
+        """
+        return dataclasses.replace(
+            _RETRY_POLICY, max_retries=self.max_retries, base=self.retry_backoff
+        )
+
+    @override
+    def _repr_fields(self) -> dict[str, object]:
+        """
+        Return what ``repr`` shows: the base URL, whether a token is set, the timeout.
+
+        Returns:
+            dict[str, object]: ``base_url``, then ``api_key`` (``set`` or
+            ``unset``, never the token) and ``timeout``.
+        """
+        return {"base_url": self.base_url, **super()._repr_fields()}
 
     # -- low level ---------------------------------------------------------
-    def _headers(self) -> dict[str, str]:
+    def _headers_for_request(self) -> dict[str, str]:
         """
-        Build the request headers, including the token.
+        Build the request headers other than the token (BaseClient adds it).
 
         Returns:
             dict[str, str]: The headers ESIOS expects.
@@ -300,22 +412,22 @@ class EsiosClient:
         Raises:
             EsiosAuthError: If no token was given or found in the environment.
         """
-        if not self._token:
+        if not self._api_key:
             msg = (
                 "No ESIOS token. Pass token=... or set the ESIOS_TOKEN "
                 "environment variable (request a free token from "
                 "consultasios@ree.es)."
             )
             raise EsiosAuthError(msg)
-        return {
-            "x-api-key": self._token,
-            "Accept": _ACCEPT,
-            "Content-Type": "application/json",
-        }
+        return {"Accept": _ACCEPT, "Content-Type": "application/json"}
 
     def raw(self, path: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         """
         GET an arbitrary ESIOS path and return the decoded JSON ``dict``.
+
+        Every attempt, retries included, first waits its turn on the client's
+        throttle. HTTP 429 and 5xx answers and network errors are retried
+        (see :meth:`_retry_policy`); each retry is logged at WARNING.
 
         Args:
             path (str): The API path, e.g. ``"/indicators/884"``.
@@ -324,124 +436,188 @@ class EsiosClient:
 
         Returns:
             dict[str, Any]: The decoded JSON response.
-        """
+
+        Raises:
+            EsiosAuthError: If there is no token, or ESIOS rejects it (HTTP
+                401).
+            EsiosHTTPError: On a non-retryable HTTP error, or a retryable one
+                once the retries are used up.
+            EsiosError: On a network error once the retries are used up, or on
+                any other failure to send the request.
+        """  # ruff: ignore[docstring-extraneous-exception] - the HTTP errors are raised by _check, inside _send
         url = f"{self.base_url}{path}"
         # Encode the query here (not via requests' ``params=``) so the URL that
         # is sent, logged and named in errors is exactly ``urlencode(doseq)``.
         if params:
             url += "?" + urllib.parse.urlencode(params, doseq=True)
-        headers = self._headers()
-        # The URL carries no token (it travels in a header).
-        _log.debug("GET %s", url)
-        return self._get(url, headers)
+        headers = self._headers_for_request()
+        try:
+            resp = self._send(
+                "GET", url, headers=headers, retry_policy=self._retry_policy()
+            )
+        except EsiosError as exc:
+            if not isinstance(exc.__context__, requests.RequestException):
+                raise
+            failure = exc
+        else:
+            payload: dict[str, Any] = json.loads(resp.content)
+            return payload
+        # A transport error is raised by wrapkit inside its ``except`` block,
+        # so the error ``requests`` raised (whose text may quote the token)
+        # stays attached as ``__context__``, though hidden from tracebacks.
+        # Re-raised here, outside any ``except`` block, without that link.
+        failure.__context__ = None
+        raise failure
 
-    def _backoff(
-        self, attempt: int, reason: str, retry_after: float | None = None
+    @override
+    def _announce(
+        self,
+        method: str,
+        label: str,
+        pairs: list[tuple[str, Any]],
+        body: object = None,
     ) -> None:
         """
-        Sleep before retry number ``attempt + 1``, logging why at WARNING.
+        Log a request at DEBUG: the method and the full URL.
 
         Args:
-            attempt (int): The zero-based attempt that just failed.
-            reason (str): What went wrong, e.g. ``HTTP 503``.
-            retry_after (float | None): The server's ``Retry-After`` in
-                seconds; when given it is the wait, in full.
+            method (str): The HTTP method.
+            label (str): The request URL, query string included (it carries
+                no token: that travels in a header).
+            pairs (list[tuple[str, Any]]): Unused: the query is in the URL.
+            body (object): The request body (none: every request is a GET).
         """
-        delay = self.retry_backoff**attempt if retry_after is None else retry_after
-        _log.warning(
+        del pairs, body
+        self.logger.debug("%s %s", method, label)
+
+    @override
+    def _attempt_guard(self) -> contextlib.AbstractContextManager[object]:
+        """
+        Time each attempt's send, for the DEBUG answer line of :meth:`_on_answer`.
+
+        Returns:
+            contextlib.AbstractContextManager[object]: A context that stores
+            the seconds it was held in ``_elapsed``.
+        """
+        return self._timed()
+
+    @contextlib.contextmanager
+    def _timed(self) -> Generator[None]:
+        """
+        Store the seconds the ``with`` block took in ``_elapsed``.
+
+        Yields:
+            None: Control to the block.
+        """
+        started = time.monotonic()
+        try:
+            yield
+        finally:
+            self._elapsed = time.monotonic() - started
+
+    @override
+    def _on_answer(self, resp: requests.Response, attempt: int) -> None:
+        """
+        Log every answer at DEBUG: ``HTTP <status> in <seconds>s``.
+
+        Args:
+            resp (requests.Response): The answer.
+            attempt (int): The attempt that got it (not logged).
+        """
+        del attempt
+        self.logger.debug("HTTP %s in %.2fs", resp.status_code, self._elapsed)
+
+    @override
+    def _on_retry(self, event: RetryEvent) -> None:
+        """
+        Log a retry at WARNING: ``<reason>; retrying in <s>s (attempt <n> of <total>)``.
+
+        Args:
+            event (RetryEvent): The retry; the reason is ``HTTP <status>`` or
+                ``Network error: <error>``.
+        """
+        reason = (
+            f"HTTP {event.status}"
+            if event.error is None
+            else self._mask(f"Network error: {event.error}")
+        )
+        self.logger.warning(
             "%s; retrying in %.1fs (attempt %d of %d)",
             reason,
-            delay,
-            attempt + 2,
-            self.max_retries + 1,
+            event.wait,
+            event.attempt,
+            event.attempts,
         )
-        time.sleep(delay)
 
-    def _send(self, url: str, headers: dict[str, str]) -> requests.Response:
+    @override
+    def _on_give_up(self, event: GiveUpEvent) -> None:
         """
-        Send one GET through the session, wrapping non-transient errors.
+        Log nothing for a ``Retry-After`` too long to wait out.
 
-        A transient network error propagates as is, for the retry loop in
-        :meth:`_get`; any other ``requests`` error becomes an EsiosError (see
-        :func:`_raise_request_error`).
+        The answer then goes to :meth:`_check`, whose error message says so.
 
         Args:
-            url (str): The full request URL, query string included.
-            headers (dict[str, str]): Per-request headers (token, ``Accept``).
-
-        Returns:
-            requests.Response: The response, whatever its status.
+            event (GiveUpEvent): The header and the seconds read from it.
         """
-        try:
-            return self.session.get(url, headers=headers, timeout=self.timeout)
-        except _NETWORK_ERRORS:
-            raise
-        except requests.RequestException as exc:
-            failure = exc
-        # Raised here, outside the ``except`` block, so that an error that must
-        # not quote ``failure`` keeps no link back to it.
-        _raise_request_error(failure, self._token)
+        del event
 
-    def _get(self, url: str, headers: dict[str, str]) -> dict[str, Any]:
+    @override
+    def _no_attempts(self, label: str) -> Exception:
         """
-        GET a URL, retrying transient failures with exponential backoff.
-
-        The retries are this loop's own (the session's adapter does not retry),
-        so each one is logged at WARNING by :meth:`_backoff`. Every attempt,
-        retries included, first waits its turn on the client's throttle. A
-        numeric ``Retry-After`` on a 429 or 503 sets the wait before the retry;
-        one longer than 120 s is not waited out and the error is raised.
+        Return the error for a negative ``max_retries``: no request is sent.
 
         Args:
-            url (str): The full request URL, query string included.
-            headers (dict[str, str]): Per-request headers (token, ``Accept``).
+            label (str): The request's name (unused).
 
         Returns:
-            dict[str, Any]: The decoded JSON response.
+            Exception: An :class:`EsiosError`.
+        """
+        del label
+        msg = "ESIOS request failed after retries: None"
+        return EsiosError(msg)
+
+    @override
+    def _transport_error(self, exc: BaseException, label: str) -> BaseException:
+        """
+        Return the error for a request that could not be sent.
+
+        Args:
+            exc (BaseException): The error ``requests`` raised: a network
+                error once the retries are used up, or any other at once.
+            label (str): The request's name (unused).
+
+        Returns:
+            BaseException: An :class:`EsiosError` (see :func:`_request_error`).
+        """
+        del label
+        return _request_error(exc, self._api_key)
+
+    @override
+    def _check(self, resp: requests.Response, label: str) -> None:
+        """
+        Raise the package's error for an HTTP error answer.
+
+        Args:
+            resp (requests.Response): The final answer.
+            label (str): The request URL.
 
         Raises:
             EsiosAuthError: If ESIOS rejects the token (HTTP 401).
-            EsiosHTTPError: On a non-retryable HTTP error, or a retryable one
-                once the retries are used up.
-            EsiosError: On a network error once the retries are used up, or on
-                any other failure to send the request.
+            EsiosHTTPError: On any other HTTP error; the message names the
+                status and the URL, and says so when a ``Retry-After`` over
+                120 s was not waited out.
         """
-        last: Exception | None = None
-        for attempt in range(self.max_retries + 1):
-            self._throttle.wait()
-            started = time.monotonic()
-            # Retrying needs the try inside the loop; the overhead is irrelevant
-            # next to a network round trip.
-            try:
-                resp = self._send(url, headers)
-            except _NETWORK_ERRORS as exc:
-                if attempt < self.max_retries:
-                    self._backoff(attempt, f"Network error: {exc}")
-                    last = exc
-                    continue
-                msg = f"ESIOS request failed: {exc}"
-                raise EsiosError(msg) from exc
-            status = resp.status_code
-            _log.debug("HTTP %s in %.2fs", status, time.monotonic() - started)
-            if status >= _HTTP_BAD_REQUEST:
-                if status == _HTTP_UNAUTHORIZED:
-                    msg = "ESIOS rejected the token (HTTP 401)."
-                    raise EsiosAuthError(msg)
-                msg = f"ESIOS returned HTTP {status} for {url}"
-                header = resp.headers.get("Retry-After")
-                if _RETRY_AFTER.gives_up(status, header):
-                    msg += f" and asks to retry after {header} s; not retrying"
-                    raise EsiosHTTPError(msg)
-                if status in _RETRYABLE_STATUS and attempt < self.max_retries:
-                    wait = _RETRY_AFTER.retry_after(status, header)
-                    self._backoff(attempt, f"HTTP {status}", wait)
-                    last = EsiosHTTPError(msg)
-                    continue
-                raise EsiosHTTPError(msg)
-            payload: dict[str, Any] = json.loads(resp.content)
-            return payload
-        msg = f"ESIOS request failed after retries: {last}"
-        raise EsiosError(msg)
+        status = resp.status_code
+        if status < _HTTP_BAD_REQUEST:
+            return
+        if status == _HTTP_UNAUTHORIZED:
+            msg = "ESIOS rejected the token (HTTP 401)."
+            raise EsiosAuthError(msg)
+        msg = f"ESIOS returned HTTP {status} for {label}"
+        header = resp.headers.get("Retry-After")
+        if _RETRY_POLICY.gives_up(status, header):
+            msg += f" and asks to retry after {header} s; not retrying"
+        raise EsiosHTTPError(msg)
 
     # -- catalog -----------------------------------------------------------
     @overload

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import logging
+import re
+import ssl
 import urllib.parse
 
 import pandas as pd
 import pytest
 import requests
 from wrapkit import http as wrapkit_http
+from wrapkit.testing import FakeSession
 
 from fakes import (
     CATALOG_PAYLOAD,
@@ -36,7 +39,9 @@ def test_missing_token_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_token_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """The token falls back to ESIOS_TOKEN."""
     monkeypatch.setenv("ESIOS_TOKEN", "from-env")
-    assert EsiosClient()._token == "from-env"
+    fake = install(CATALOG_PAYLOAD)
+    EsiosClient().indicators()
+    assert fake.requests[0].headers["x-api-key"] == "from-env"
 
 
 def test_rejects_non_http_base_url() -> None:
@@ -338,12 +343,11 @@ def test_token_is_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
     """A token read from a CRLF ``.env`` file loses its line ending."""
     monkeypatch.setenv("ESIOS_TOKEN", " fake-token-1234\r\n")
     client = EsiosClient()
-    assert client._token == "fake-token-1234"
     fake = install(CATALOG_PAYLOAD)
     client.indicators()
     assert fake.requests[0].headers["x-api-key"] == "fake-token-1234"
     monkeypatch.setenv("ESIOS_TOKEN", " \r\n")
-    assert EsiosClient()._token is None
+    assert "api_key=unset" in repr(EsiosClient())
 
 
 def test_token_with_inner_control_character_is_rejected() -> None:
@@ -462,7 +466,154 @@ def test_urllib3_debug_records_are_redacted(
     assert '"GET /indicators?token=*** HTTP/1.1" 200' in caplog.text
 
 
-def test_short_tokens_are_not_registered() -> None:
+def test_short_tokens_are_not_registered(caplog: pytest.LogCaptureFixture) -> None:
     """A tiny token is not masked as plain text, which would mangle other words."""
     EsiosClient(token="k")
-    assert "k" not in esios_client._REDACT_FILTER.secrets
+    with caplog.at_level(logging.DEBUG, logger="pyesios"):
+        logging.getLogger("pyesios").debug("keep kites")
+    assert "keep kites" in caplog.text
+
+
+# --------------------------------------------------------------------------- #
+# wrapkit BaseClient hooks
+# --------------------------------------------------------------------------- #
+
+
+def test_repr_shows_the_settings() -> None:
+    """``repr`` names the base URL, whether a token is set and the timeout."""
+    assert repr(EsiosClient(token="dummy")) == (
+        "EsiosClient(base_url='https://api.esios.ree.es', api_key=set, timeout=90)"
+    )
+
+
+def test_assigned_session_keeps_its_user_agent() -> None:
+    """A caller's session assigned after construction keeps its own User-Agent."""
+    fake = install(CATALOG_PAYLOAD)
+    client = EsiosClient(token="dummy", throttle=0)
+    session = requests.Session()
+    session.headers["User-Agent"] = "my-app/2.0"
+    client.session = session
+    client.indicators()
+    assert fake.requests[0].headers["User-Agent"] == "my-app/2.0"
+    assert fake.requests[0].headers["x-api-key"] == "dummy"
+
+
+def test_caller_session_with_requests_default_agent_gets_the_package_one() -> None:
+    """A caller's session still on ``python-requests/x.y`` sends the package's."""
+    fake = install(CATALOG_PAYLOAD)
+    session = requests.Session()
+    EsiosClient(token="dummy", throttle=0, session=session).indicators()
+    assert fake.requests[0].headers["User-Agent"] == esios_client._USER_AGENT
+    assert session.headers["User-Agent"] == requests.utils.default_user_agent()
+
+
+def test_close_leaves_a_caller_session_open() -> None:
+    """Leaving a ``with`` block closes only a session the client created."""
+    session = FakeSession()
+    with EsiosClient(token="dummy", session=session) as client:
+        assert client.session is session
+    assert not session.closed
+
+
+@pytest.mark.parametrize(
+    ("retry_backoff", "waits"),
+    [(2.0, [1.0, 2.0, 4.0]), (3.0, [1.0, 3.0, 9.0]), (0.5, [1.0, 0.5, 0.25])],
+)
+def test_backoff_is_a_power_of_retry_backoff(
+    no_sleep: list[float], retry_backoff: float, waits: list[float]
+) -> None:
+    """Retry number ``k + 1`` waits ``retry_backoff ** k`` seconds, without jitter."""
+    fake = install(
+        http_error(500), http_error(502), requests.ConnectionError("down"), {}
+    )
+    EsiosClient(token="dummy", retry_backoff=retry_backoff).indicators()
+    assert len(fake.requests) == 4
+    assert no_sleep == waits
+
+
+def test_retry_after_replaces_a_longer_backoff(no_sleep: list[float]) -> None:
+    """A numeric ``Retry-After`` is the wait even when the backoff is longer."""
+    install(http_error(503), Status(503, headers={"Retry-After": "2"}), {})
+    EsiosClient(token="dummy", retry_backoff=10.0).indicators()
+    assert no_sleep == [1.0, 2.0]
+
+
+def test_retry_settings_changed_later_apply(no_sleep: list[float]) -> None:
+    """``max_retries`` and ``retry_backoff`` are read for every request."""
+    fake = install(http_error(500), http_error(500), CATALOG_PAYLOAD)
+    client = EsiosClient(token="dummy", max_retries=0)
+    client.max_retries, client.retry_backoff = 2, 3.0
+    client.indicators()
+    assert len(fake.requests) == 3
+    assert no_sleep == [1.0, 3.0]
+
+
+def test_long_retry_after_is_not_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """Giving up on a ``Retry-After`` above 120 s logs no WARNING."""
+    install(Status(429, headers={"Retry-After": "600"}))
+    with (
+        caplog.at_level(logging.WARNING, logger="pyesios"),
+        pytest.raises(EsiosHTTPError, match=r"HTTP 429 .* not retrying$"),
+    ):
+        EsiosClient(token="dummy").indicators()
+    assert not caplog.records
+
+
+def test_long_retry_after_on_the_last_attempt_says_so() -> None:
+    """The message names an over-long ``Retry-After`` on the last attempt too."""
+    install(Status(503, headers={"Retry-After": "600"}))
+    with pytest.raises(EsiosHTTPError, match="retry after 600 s; not retrying"):
+        EsiosClient(token="dummy", max_retries=0).indicators()
+
+
+def test_certificate_errors_are_retried(no_sleep: list[float]) -> None:
+    """A failed certificate check is a network error like any other: retried."""
+    cause = ssl.SSLCertVerificationError("certificate verify failed")
+    fake = install(requests.exceptions.SSLError(cause), CATALOG_PAYLOAD)
+    EsiosClient(token="dummy").indicators()
+    assert len(fake.requests) == 2
+    assert no_sleep == [1.0]
+
+
+def test_negative_retries_send_nothing() -> None:
+    """A negative ``max_retries`` raises before any request is made."""
+    fake = install(CATALOG_PAYLOAD)
+    with pytest.raises(EsiosError, match=r"^ESIOS request failed after retries"):
+        EsiosClient(token="dummy", max_retries=-1).indicators()
+    assert not fake.requests
+
+
+def test_network_error_keeps_no_link_to_the_original() -> None:
+    """A network error that outlasts the retries is raised without its cause."""
+    install(requests.ConnectionError("down"))
+    with pytest.raises(EsiosError, match="ESIOS request failed: down") as info:
+        EsiosClient(token="dummy", max_retries=0).indicators()
+    assert info.value.__cause__ is None
+    assert info.value.__context__ is None
+
+
+def test_every_answer_is_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """Each answer, a retried one included, gets a DEBUG status and timing line."""
+    install(http_error(503), CATALOG_PAYLOAD)
+    with caplog.at_level(logging.DEBUG, logger="pyesios"):
+        EsiosClient(token="dummy").indicators()
+    assert re.search(r"HTTP 503 in \d+\.\d\ds$", caplog.text, re.MULTILINE)
+    assert re.search(r"HTTP 200 in \d+\.\d\ds$", caplog.text, re.MULTILINE)
+    assert re.search(
+        r"GET https://api.esios.ree.es/indicators$", caplog.text, re.MULTILINE
+    )
+
+
+def test_hosts_with_different_ports_have_their_own_budget() -> None:
+    """The throttle is shared by host and port, as the base URL gives them."""
+    one = EsiosClient(token="dummy")
+    other = EsiosClient(token="dummy", base_url="https://api.esios.ree.es:8443")
+    assert one._throttle._state is not other._throttle._state
+    assert one._throttle._state is EsiosClient(token="dummy")._throttle._state
+
+
+def test_own_session_carries_the_user_agent() -> None:
+    """The session the client creates holds the package User-Agent itself."""
+    client = EsiosClient(token="dummy")
+    assert client.session.headers["User-Agent"] == esios_client._USER_AGENT
+    assert client.user_agent == esios_client._USER_AGENT

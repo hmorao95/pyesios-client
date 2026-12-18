@@ -94,7 +94,8 @@ their base class `EsiosError`.
 
 HTTP goes through [`requests`](https://requests.readthedocs.io/). Pass your
 own `requests.Session` (proxies, adapters, headers) with
-`EsiosClient(session=...)`; it is used exactly as given. Otherwise the client
+`EsiosClient(session=...)`; it is used as given (one still on requests' default
+User-Agent sends the package's). Otherwise the client
 creates one with the User-Agent `esios-api (+https://github.com/hmorao95/esios-api)`.
 
 See [`examples/quickstart.py`](examples/quickstart.py) for a runnable script.

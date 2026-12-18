@@ -28,14 +28,15 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [wrapkit](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.8,<0.9` in `pyproject.toml`: the package
-logger and token redaction filter, CLI logging, `main()` (via
-`wrapkit.cli.run`, which also pins a bare `--tidy`), `outputs/` routing,
-polars conversion, the tidy column order and dtypes (`tidy_frame`) and the
-file writers. Fix shared bugs there, release a new version, then raise the
-pin here. These stay in the wrapper because their behaviour differs: the
-retry loop (its WARNING wording and `retry_backoff**attempt` delays), the
-pause-after-request throttle, the User-Agent, the inclusive start/end handling (`_fmt`,
+required from PyPI as `wrapkit>=0.8,<0.9` in `pyproject.toml`: the client
+base class (`BaseClient`: session, User-Agent, timeout, throttle, retries and
+token masking), the package logger and token redaction filter, CLI logging,
+`main()` (via `wrapkit.cli.run`, which also pins a bare `--tidy`), `outputs/`
+routing, polars conversion, the tidy column order and dtypes (`tidy_frame`)
+and the file writers. Fix shared bugs there, release a new version, then raise
+the pin here. These stay in the wrapper because their behaviour differs: the
+retry rules and log lines (declared through BaseClient's hooks, see "HTTP"
+below), the inclusive start/end handling (`_fmt`,
 `_date_arg`), `period_start` (UTC for sub-daily data, local calendar start
 otherwise), the float-to-integer code fix in `finish_tidy`, the incremental
 helpers (tz-aware keys compared in UTC, typed keys, a shape-mismatch error)
@@ -106,26 +107,38 @@ codespell back to the versions in `uv.lock` if it moved them past those.
 - **Exceptions**: assign the message to a `msg` variable, then `raise` (ruff
   `EM`). Raise the pyesios types (`EsiosError`, `EsiosAuthError`,
   `EsiosHTTPError`) for API failures.
-- **HTTP**: every request goes through `EsiosClient.raw`, which builds the
-  URL and headers and calls `_get` (retries, backoff,
-  throttle, error mapping). It uses `requests`, through the client's
-  `requests.Session` (`self.session`): one the client creates with the
-  package User-Agent, or a caller's `session=` used exactly as passed. The
-  retry loop is the wrapper's own (it logs the WARNING lines); do not mount a
-  urllib3 `Retry` on the adapter. Catch `requests` exceptions, not `urllib`
-  ones. `base_url` must be `http(s)`; keep that check.
+- **HTTP**: `EsiosClient` subclasses `wrapkit.client.BaseClient`, which
+  provides the session (one the client creates, or a caller's `session=`,
+  whose own User-Agent is kept), the package User-Agent, the timeout, the
+  throttle, the retries and the `x-api-key` token header (`key_header`) with
+  its masking. Every request goes through `EsiosClient.raw`, which builds the
+  URL and the `Accept` and `Content-Type` headers and calls `_send`. The
+  API's own behaviour is declared through BaseClient's documented hooks,
+  never by overriding its private methods: `_retry_policy`
+  (`retry_backoff ** k` seconds, no jitter, a numeric `Retry-After` on a 429
+  or 503 waited out in full instead, rebuilt for every request from
+  `max_retries` and `retry_backoff`), `_on_retry` (the
+  WARNING line `<reason>; retrying in <s>s (attempt <n> of <total>)`),
+  `_on_give_up` (silent: `_check`'s message says it), `_no_attempts` (a
+  negative `max_retries` sends nothing), `_check` (401 and the other HTTP
+  errors), `_transport_error` (an `EsiosError` that never quotes the token),
+  `_announce`, `_on_answer` and `_attempt_guard` (the DEBUG request and
+  answer lines), `_user_agent`, `_throttle_key` and `_repr_fields`. The
+  constructor also puts the User-Agent on a session it creates, as before. `raw`
+  re-raises a transport error without its link (`__context__`) to the
+  `requests` error, whose text may quote the token. Do not mount a urllib3
+  `Retry` on the adapter. Catch `requests` exceptions, not `urllib` ones.
+  `base_url` must be `http(s)`; keep that check.
 - **No cache**: the client keeps no disk cache of API answers (owner
   decision, 2026-12-05: provider terms restrict storing their content), so
   every call asks the API. Do not add one back; exports the user asks for
   (`to_parquet`, `update_csv`, `--out`) are fine.
 - **Secrets**: the token comes only from the `ESIOS_TOKEN` environment
   variable or the `token=` argument, and travels only in the `x-api-key`
-  header. It is never
-  logged, written to a file or put in an error message;
-  `_REDACT_FILTER` (a `wrapkit.log.RedactFilter` on the `pyesios`,
-  `urllib3.connectionpool`, `urllib3.util.retry` and `httpx` loggers, since
-  urllib3 logs URLs at DEBUG) also masks it in log records as a safety net;
-  `_register_secret` adds each client's token to it. Keep it that way.
+  header. It is never logged, written to a file or put in an error message;
+  BaseClient registers it with its `wrapkit.log.RedactFilter` (on the
+  `pyesios` logger and the HTTP loggers, since urllib3 logs URLs at DEBUG),
+  which also masks it in log records as a safety net. Keep it that way.
 - **Line length**: formatter targets 88; `E501` allows up to 150.
 - **Imports**: absolute imports only; fire, colorlog and polars are imported
   lazily (inside wrapkit's CLI, logging and polars helpers) on purpose.
@@ -137,7 +150,10 @@ codespell back to the versions in `uv.lock` if it moved them past those.
   mock, so an unexpected request fails; serve canned answers with the
   `FakeApi` in `tests/fakes.py` (via `install`: dicts are JSON bodies,
   `Status` an HTTP error, exceptions such as `requests.ConnectionError` are
-  raised), and record sleeps with the `no_sleep` fixture.
+  raised). `conftest.py` turns on `wrapkit.testing`'s fresh throttles and
+  recorded sleeps for every test: the `no_sleep` fixture is the list of
+  wrapkit's retry and throttle sleeps, and `throttle_waits` the spacing of
+  each throttle turn (taken instead of waited).
 - CLI tests drive fire directly: `fire.Fire(esios_cli._Cli, command=[...])`,
   or use the `cli` fixture.
 - Add tests for every new behaviour; keep coverage healthy.

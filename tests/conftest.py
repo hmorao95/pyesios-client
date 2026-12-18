@@ -32,29 +32,33 @@ def _offline() -> Iterator[None]:
     responses.reset()
 
 
+# wrapkit's fixtures: fresh throttles and recorded (not slept) sleeps.
+pytest_plugins = ["wrapkit.testing"]
+
+
 @pytest.fixture(autouse=True)
-def throttle_waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+def throttle_waits(
+    monkeypatch: pytest.MonkeyPatch, wrapkit_fresh_throttles: None
+) -> list[float]:
     """
     Record each throttle turn (its spacing) instead of waiting.
 
     The throttle is shared by host across clients, so without this the suite
-    would sleep a second between most requests. Tests of the spacing itself
-    call ``REAL_WAIT`` (in ``fakes.py``).
+    would sleep a second between most requests. Each test starts with a fresh
+    throttle history. Tests of the spacing itself call ``REAL_WAIT`` (in
+    ``fakes.py``).
     """
     waits: list[float] = []
     monkeypatch.setattr(
         wrapkit_http.Throttle, "wait", lambda self: waits.append(self.interval)
     )
-    monkeypatch.setattr(wrapkit_http, "_SHARED", {})
     return waits
 
 
-@pytest.fixture
-def no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """Record sleeps instead of sleeping."""
-    slept: list[float] = []
-    monkeypatch.setattr("pyesios.client.time.sleep", slept.append)
-    return slept
+@pytest.fixture(autouse=True)
+def no_sleep(wrapkit_sleeps: list[float]) -> list[float]:
+    """Record wrapkit's retry and throttle sleeps instead of sleeping."""
+    return wrapkit_sleeps
 
 
 @pytest.fixture
