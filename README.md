@@ -174,8 +174,11 @@ an optional extra: `pip install "pyesios-client[polars]"` (or
 runs fetch again and upsert on the row key (every column except `value` and
 `unit`; timestamps compared in UTC). Revised values are overwritten, new rows
 appended and rows outside the fetched range kept. It returns only the new or
-revised rows and leaves the file untouched when nothing changed.
-`new_observations` is the file-free version.
+revised rows and leaves the file untouched when nothing changed. The update is
+wrapkit's `update_frame`, so the file is sorted by the key and has the same bytes
+on every run. Use the same `tidy` setting on every run: a file of the other
+shape raises `wrapkit.incremental.SchemaChangeError`. `new_observations` is the
+file-free version.
 
 ```python
 client.update_csv("pvp.csv", 44, start="2024-01-01", end="2024-12-31")
