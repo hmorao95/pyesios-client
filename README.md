@@ -125,8 +125,10 @@ the same way; others count as sub-daily. The dimension columns are strings
 ### Polars
 
 `as_polars=True` returns a `polars.DataFrame` (with `tidy=True` too). polars is
-an optional extra: `pip install "esios-api[polars]"` (or the same extra with
-`uv add`).
+an optional extra: `pip install polars` next to this package, or the extra from
+GitHub, `pip install "esios-api[polars] @ git+https://github.com/hmorao95/esios-api.git"`.
+Do not run `pip install "esios-api[polars]"`: the PyPI name `esios-api` belongs
+to an unrelated project.
 
 ### Incremental updates
 

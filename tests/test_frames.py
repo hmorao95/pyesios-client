@@ -145,11 +145,13 @@ def test_indicator_as_polars(
 def test_indicator_as_polars_missing(
     monkeypatch: pytest.MonkeyPatch, esios: EsiosClient
 ) -> None:
-    """This function checks that without polars, the ImportError names the extra to install."""
+    """This function checks that without polars, the ImportError says to install polars itself, never esios-api[polars]."""
     install(hourly_payload(1.0))
     monkeypatch.setitem(sys.modules, "polars", None)
-    with pytest.raises(ImportError, match=r'pip install "esios-api\[polars\]"'):
+    with pytest.raises(ImportError, match=r"pip install polars$") as info:
         esios.indicator(44, as_polars=True)
+    # The PyPI name esios-api belongs to an unrelated project.
+    assert "esios-api" not in str(info.value)
 
 
 @pytest.mark.parametrize("tidy", [False, True])

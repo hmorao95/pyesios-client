@@ -24,8 +24,13 @@ uv sync
 `polars` adds polars output (`as_polars=True`):
 
 ```bash
-pip install "esios-api[polars]"
+pip install polars
+# or, together with this package from GitHub:
+pip install "esios-api[polars] @ git+https://github.com/hmorao95/esios-api.git"
 ```
+
+This package is not on PyPI, and the PyPI name `esios-api` belongs to an
+unrelated project: `pip install "esios-api[polars]"` would install that project.
 
 ## Token
 

@@ -134,7 +134,12 @@ codespell back to the versions in `uv.lock` if it moved them past those.
   `requests` error, whose text may quote the token, is not reachable from
   it; the tests check that. Do not mount a urllib3 `Retry` on the adapter.
   Catch `requests` exceptions, not `urllib` ones.
-  `base_url` must be `http(s)`; keep that check.
+  `base_url` must be `https` (plain `http` only for localhost test
+  servers); keep that check. Redirects are followed only within
+  `base_url`'s scheme and host (`_follow`, one `_send` with
+  `allow_redirects=False` per hop), so the `x-api-key` header never reaches
+  another host; keep it that way. `raw()` requires a path starting with `/`
+  and checks that the URL keeps the origin.
 - **No cache**: the client keeps no disk cache of API answers (owner
   decision, 2026-12-05: provider terms restrict storing their content), so
   every call asks the API. Do not add one back; exports the user asks for

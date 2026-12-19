@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Security
+
+- The polars hint no longer says `pip install "esios-api[polars]"`. The PyPI
+  name `esios-api` belongs to an unrelated project, so that command installed
+  someone else's package. The `ImportError`, the README and the docs now say
+  `pip install polars`, or name the extra on the GitHub URL.
+- Redirects are followed only within `base_url`'s scheme and host (at most
+  five). requests forwarded the `x-api-key` header to any host a redirect
+  named, https to http included; a redirect elsewhere is now an
+  `EsiosHTTPError`.
+- `raw()` (and `pyesios raw`) refuses a path that does not start with `/`:
+  `@host/...` or `.host/...` sent the request, token included, to another
+  host. It also refuses a `base_url` changed after construction to another
+  host.
+- `base_url` must be `https`; plain `http` is accepted only for localhost.
+
 ### Changed
 
 - Every import carries a comment on what the module uses it for, and every

@@ -55,6 +55,81 @@ def test_rejects_non_http_base_url() -> None:
         EsiosClient(token="dummy", base_url="file:///etc")
 
 
+def test_rejects_plain_http_base_url_off_localhost() -> None:
+    """This function checks that plain http, which would send the token in clear, is accepted only for localhost."""
+    with pytest.raises(ValueError, match="https"):
+        EsiosClient(token="dummy", base_url="http://api.esios.ree.es")
+    local = EsiosClient(token="dummy", base_url="http://127.0.0.1:8080")
+    assert local.base_url == "http://127.0.0.1:8080"
+
+
+_SECRET = "secret-token-0123456789"
+
+
+def _redirect(location: str) -> Status:
+    """This function builds a 302 answer pointing at ``location``."""
+    return Status(302, headers={"Location": location})
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://attacker.example/stolen",
+        # Same host, but a downgrade to plain http.
+        "http://api.esios.ree.es/indicators/44",
+    ],
+)
+def test_redirect_off_origin_is_refused(location: str) -> None:
+    """This function checks that a redirect to another scheme or host is an error, not followed."""
+    fake = install(_redirect(location), INDICATOR_PAYLOAD)
+    client = EsiosClient(token=_SECRET, throttle=0)
+    with pytest.raises(EsiosHTTPError, match="not followed") as info:
+        client.raw("/indicators/44")
+    # Only the API itself was asked: the token never left its host.
+    assert len(fake.requests) == 1
+    assert _SECRET not in str(info.value)
+
+
+def test_redirect_within_origin_is_followed() -> None:
+    """This function checks that a redirect on the API's own host is followed, token included."""
+    fake = install(_redirect("/indicators/44?locale=en"), INDICATOR_PAYLOAD)
+    client = EsiosClient(token=_SECRET, throttle=0)
+    assert client.raw("/indicators/44") == INDICATOR_PAYLOAD
+    assert fake.urls[1] == f"{client.base_url}/indicators/44?locale=en"
+    assert fake.requests[1].headers["x-api-key"] == _SECRET
+
+
+def test_redirect_loop_stops() -> None:
+    """This function checks that more than five redirects in a row is an error."""
+    fake = install(_redirect("/indicators/44"))
+    client = EsiosClient(token=_SECRET, throttle=0)
+    with pytest.raises(EsiosHTTPError, match="more than 5"):
+        client.raw("/indicators/44")
+    assert len(fake.requests) == 6
+
+
+@pytest.mark.parametrize(
+    "path", ["@attacker.example/x", ".attacker.example/x", "indicators/44"]
+)
+def test_raw_path_must_start_with_slash(path: str) -> None:
+    """This function checks that a path that could change the host is refused before any request."""
+    fake = install(INDICATOR_PAYLOAD)
+    client = EsiosClient(token=_SECRET, throttle=0)
+    with pytest.raises(ValueError, match="must start with '/'"):
+        client.raw(path)
+    assert fake.requests == []
+
+
+def test_raw_refuses_a_changed_base_url() -> None:
+    """This function checks that pointing ``base_url`` elsewhere after construction does not move the token."""
+    fake = install(INDICATOR_PAYLOAD)
+    client = EsiosClient(token=_SECRET, throttle=0)
+    client.base_url = "https://attacker.example"
+    with pytest.raises(ValueError, match=r"leaves https://attacker\.example"):
+        client.raw("/indicators/44")
+    assert fake.requests == []
+
+
 def test_indicator_parses_dataframe(monkeypatch: pytest.MonkeyPatch) -> None:
     """This function checks that a time series comes back as a tidy frame with parsed datetimes."""
     fake = install(INDICATOR_PAYLOAD)

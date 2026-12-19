@@ -20,7 +20,7 @@ from pathlib import Path  # For the Parquet and CSV file paths
 from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For the pandas frames the helpers reshape
-from wrapkit import frames as wrapkit_frames  # For the polars and tidy conversions
+from wrapkit import frames as wrapkit_frames  # For the tidy conversion
 from wrapkit.io import write_frame  # For writing the Parquet file
 
 if TYPE_CHECKING:
@@ -30,8 +30,10 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger("pyesios")
 
-#: Distribution name, quoted in the missing-polars hint.
-_DIST = "esios-api"
+#: Shown when polars is missing. The PyPI name ``esios-api`` belongs to an
+#: unrelated project, so the hint never names an extra of that distribution:
+#: ``pip install "esios-api[polars]"`` would fetch the other project from PyPI.
+_POLARS_HINT = "polars is not installed; install it with pip install polars"
 
 #: Columns that hold measured values; every other column (bar ``unit``) is part
 #: of a row's key in :func:`key_columns`.
@@ -49,10 +51,19 @@ def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
         frame (pd.DataFrame): The frame to convert.
 
     Returns:
-        pl.DataFrame: The same rows and columns as a polars DataFrame. If
-        polars is not installed, the ``ImportError`` names the extra.
+        pl.DataFrame: The same rows and columns as a polars DataFrame.
+
+    Raises:
+        ImportError: If polars is not installed; the message says to
+            ``pip install polars``.
     """
-    return wrapkit_frames.as_polars(frame, _DIST)
+    # Not wrapkit.frames.as_polars: its hint names "<dist>[polars]" on PyPI,
+    # where "esios-api" is someone else's package.
+    try:
+        import polars as pl  # For converting the result (an optional extra)  # ruff: ignore[import-outside-top-level] - optional dependency, imported on demand
+    except ImportError as exc:
+        raise ImportError(_POLARS_HINT) from exc
+    return pl.from_pandas(frame)
 
 
 def finish_tidy(frame: pd.DataFrame, dims: Sequence[str]) -> pd.DataFrame:

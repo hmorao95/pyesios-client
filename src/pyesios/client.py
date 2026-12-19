@@ -101,6 +101,13 @@ _RETRY_POLICY = RetryPolicy(
     retry_certificate_errors=True,
 )
 _ALLOWED_SCHEMES = ("http", "https")
+# Redirects are followed by hand, and only within the API's own origin (scheme
+# and host): requests forwards custom headers such as ``x-api-key`` to any host
+# a redirect names (it strips only ``Authorization``), https to http included.
+_MAX_REDIRECTS = 5
+# Plain http is accepted only for these hosts (local test servers): anywhere
+# else it would send the token in clear text.
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 # Carried by every session the client creates, and sent in place of requests'
 # default on a caller's ``session=``; a User-Agent of the caller's own is kept.
@@ -261,9 +268,9 @@ class EsiosClient(BaseClient):
             the package User-Agent.
 
     Raises:
-        ValueError: If ``base_url`` is not an ``http`` or ``https`` URL, the
-            token holds a control character inside it, or ``retry_backoff``
-            is not a positive number.
+        ValueError: If ``base_url`` is not an ``https`` URL (plain ``http``
+            only for localhost), the token holds a control character inside
+            it, or ``retry_backoff`` is not a positive number.
         RateLimitError: If ``throttle`` asks for more than one request per
             second (a ``ValueError`` subclass from ``wrapkit.http``).
     """
@@ -305,18 +312,28 @@ class EsiosClient(BaseClient):
         This method stores the settings; see the class docstring for the arguments.
 
         Raises:
-            ValueError: If ``base_url`` is not an ``http`` or ``https`` URL,
-                the token holds a control character inside it, or
-                ``retry_backoff`` is not a positive number.
+            ValueError: If ``base_url`` is not an ``https`` URL (plain
+                ``http`` only for localhost), the token holds a control
+                character inside it, or ``retry_backoff`` is not a positive
+                number.
         """
         # The token is checked first, as before: a control character in it is
         # a ValueError whatever the other arguments.
         clean = _clean_token(token or os.environ.get("ESIOS_TOKEN"))
         root = base_url.rstrip("/")
         # Only web URLs: fail early with a clear message for anything else.
-        if urllib.parse.urlsplit(root).scheme not in _ALLOWED_SCHEMES:
+        parts = urllib.parse.urlsplit(root)
+        if parts.scheme not in _ALLOWED_SCHEMES:
             msg = f"base_url must be an http(s) URL, got {base_url!r}"
             raise ValueError(msg)
+        if parts.scheme == "http" and parts.hostname not in _LOOPBACK_HOSTS:
+            msg = (
+                "base_url must use https (plain http is only accepted for "
+                f"localhost), so the token is never sent in clear: {base_url!r}"
+            )
+            raise ValueError(msg)
+        # The only origin the token is ever sent to (see ``_same_origin``).
+        self._origin = (parts.scheme, parts.netloc.lower())
         # Read by _retry_policy, for every request (live_retry_policy).
         self.max_retries = max_retries
         self.retry_backoff = retry_backoff
@@ -429,8 +446,19 @@ class EsiosClient(BaseClient):
                 once the retries are used up.
             EsiosError: On a network error once the retries are used up, or on
                 any other failure to send the request.
+            ValueError: If ``path`` does not start with ``/``, or would send
+                the request (and the token) to a host other than ``base_url``'s.
         """  # ruff: ignore[extraneous-docstring-exception] - the HTTP errors are raised by _check, inside _send
+        if not path.startswith("/"):
+            msg = f"path must start with '/', got {path!r}"
+            raise ValueError(msg)
         url = f"{self.base_url}{path}"
+        # "/x" cannot change the host after an origin with no path, but check
+        # the URL as sent rather than rely on how it was built (``base_url``
+        # may have been changed after construction).
+        if not self._same_origin(url):
+            msg = f"path {path!r} leaves {self.base_url}"
+            raise ValueError(msg)
         # Encode the query here (not via requests' ``params=``) so the URL that
         # is sent, logged and named in errors is exactly ``urlencode(doseq)``.
         if params:
@@ -438,9 +466,62 @@ class EsiosClient(BaseClient):
         headers = self._headers_for_request()
         # A transport error comes without a link (cause or context) to the
         # error ``requests`` raised, whose text may quote the token.
-        resp = self._send("GET", url, headers=headers)
+        resp = self._follow(url, headers)
         payload: dict[str, Any] = json.loads(resp.content)
         return payload
+
+    def _same_origin(self, url: str) -> bool:
+        """
+        This method tells whether ``url`` has the construction-time ``base_url``'s scheme and host (and port).
+
+        Args:
+            url (str): An absolute URL.
+
+        Returns:
+            bool: True if the token may be sent to ``url``.
+        """
+        parts = urllib.parse.urlsplit(url)
+        return (parts.scheme, parts.netloc.lower()) == self._origin
+
+    def _follow(self, url: str, headers: dict[str, str]) -> requests.Response:
+        """
+        This method GETs ``url``, following redirects only within ``base_url``'s scheme and host.
+
+        Each hop goes through :meth:`_send` with ``allow_redirects=False``
+        (throttle, retries and ``_check`` included): the token travels in a
+        custom header, which requests would otherwise forward to any host a
+        redirect names. At most five redirects are followed.
+
+        Args:
+            url (str): The full request URL, query string included.
+            headers (dict[str, str]): The request headers other than the token.
+
+        Returns:
+            requests.Response: The final, non-redirect answer.
+
+        Raises:
+            EsiosHTTPError: If a redirect points to another scheme or host, or
+                there are more than five in a row.
+        """
+        current = url
+        for _ in range(_MAX_REDIRECTS + 1):
+            resp = self._send("GET", current, headers=headers, allow_redirects=False)
+            if not resp.is_redirect:
+                return resp
+            target = urllib.parse.urljoin(current, resp.headers["Location"])
+            resp.close()
+            if not self._same_origin(target):
+                where = urllib.parse.urlsplit(target)
+                msg = (
+                    f"ESIOS redirected the request to {where.scheme}://"
+                    f"{where.netloc}; not followed, so the token is not sent "
+                    "outside the API's own host"
+                )
+                raise EsiosHTTPError(msg)
+            self.logger.debug("Redirected to %s", target)
+            current = target
+        msg = f"ESIOS redirected more than {_MAX_REDIRECTS} times for {url}"
+        raise EsiosHTTPError(msg)
 
     @override
     def _announce(
