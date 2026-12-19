@@ -29,7 +29,7 @@ Layout:
 - `outputs/`: default destination for CLI extracts (contents gitignored).
 
 Shared plumbing comes from [wrapkit](https://github.com/hmorao95/wrapkit),
-required from PyPI as `wrapkit>=0.10,<0.11` in `pyproject.toml`: the client
+required from PyPI as `wrapkit>=0.11,<0.12` in `pyproject.toml`: the client
 base class (`BaseClient`: session, User-Agent, timeout, throttle, retries and
 token masking), the package logger and token redaction filter, CLI logging,
 `main()` (via `wrapkit.cli.run`, which also pins a bare `--tidy`), `outputs/`
