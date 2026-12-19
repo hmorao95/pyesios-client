@@ -45,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - Every import carries a comment on what the module uses it for, and every
   docstring summary starts with "This module", "This class", "This method" or
   "This function".
+- Require wrapkit 0.10 (`wrapkit>=0.10,<0.11`). Every answer the client
+  receives is now recorded with its time and hashes, and the client can record
+  and replay snapshots; files written through `wrapkit.io.write_frame` are now
+  the same bytes on every run and OS (CSV with `\n` line endings).
 - Require wrapkit 0.9 (`wrapkit>=0.9,<0.10`).
 - Require wrapkit 0.8 (`wrapkit>=0.8,<0.9`).
 - `EsiosClient` is built on wrapkit's `BaseClient`, which now provides the
