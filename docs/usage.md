@@ -97,10 +97,8 @@ the same way; others count as sub-daily. The dimension columns are strings
 ## Polars
 
 `as_polars=True` returns a `polars.DataFrame` (with `tidy=True` too). polars is
-an optional extra: `pip install polars` next to this package, or the extra from
-GitHub, `pip install "esios-api[polars] @ git+https://github.com/hmorao95/esios-api.git"`.
-Do not run `pip install "esios-api[polars]"`: the PyPI name `esios-api` belongs
-to an unrelated project.
+an optional extra: `pip install "pyesios-client[polars]"` (or
+`uv add "pyesios-client[polars]"`).
 
 ## Incremental updates
 
@@ -167,7 +165,7 @@ no robots.txt (read 5 December 2026). This client uses one request per second.
 
 ## Command line
 
-Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
+Every method of the CLI is a subcommand; run `uv run pyesios-client --help` (or
 `uv run python -m pyesios --help`). The token comes from `ESIOS_TOKEN`; the
 `archive` command needs none.
 
@@ -182,12 +180,12 @@ Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
 | `raw PATH [--params]` | GET any path and print the JSON |
 
 ```bash
-uv run pyesios search restricciones
-uv run pyesios archive 34 2026-09-01   # I90DIA zip into outputs/
-uv run pyesios indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
-uv run pyesios indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
-uv run pyesios indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet
-uv run pyesios update-csv pvp.csv 44 --start 2024-01-01 --end 2024-12-31 --time_trunc day
+uv run pyesios-client search restricciones
+uv run pyesios-client archive 34 2026-09-01   # I90DIA zip into outputs/
+uv run pyesios-client indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
+uv run pyesios-client indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
+uv run pyesios-client indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet
+uv run pyesios-client update-csv pvp.csv 44 --start 2024-01-01 --end 2024-12-31 --time_trunc day
 ```
 
 A bare `--out` filename is written into the `outputs/` folder (its contents are
@@ -217,10 +215,10 @@ On the command line, two flags work with any command (before or after it):
 
 ```bash
 # Colored log lines on stderr; stdout keeps only the command's output
-uv run pyesios indicator 884 --start 2024-01-01 --end 2024-01-31 --log-level info
+uv run pyesios-client indicator 884 --start 2024-01-01 --end 2024-01-31 --log-level info
 
 # Also append a full DEBUG log with timestamps (bare names go to outputs/)
-uv run pyesios --log-file esios.log indicator 44 --start 2024-01-01 --end 2024-01-31 --out pvp.csv
+uv run pyesios-client --log-file esios.log indicator 44 --start 2024-01-01 --end 2024-01-31 --out pvp.csv
 ```
 
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the

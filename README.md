@@ -1,7 +1,11 @@
-# esios-api
+# pyesios-client
+*This project is independent and not affiliated with or endorsed by Red Eléctrica.*
+*It was built to make research data extraction from Red Eléctrica less burdensome and more reproducible: every request is rate-limited and logged.*
 
-[![CI](https://github.com/hmorao95/esios-api/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/esios-api/actions/workflows/ci.yml)
-[![Docs](https://github.com/hmorao95/esios-api/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/esios-api/actions/workflows/docs.yml)
+[![CI](https://github.com/hmorao95/pyesios-client/actions/workflows/ci.yml/badge.svg)](https://github.com/hmorao95/pyesios-client/actions/workflows/ci.yml)
+[![Docs](https://github.com/hmorao95/pyesios-client/actions/workflows/docs.yml/badge.svg)](https://github.com/hmorao95/pyesios-client/actions/workflows/docs.yml)
+[![PyPI](https://img.shields.io/pypi/v/pyesios-client.svg)](https://pypi.org/project/pyesios-client/)
+[![GitHub release](https://img.shields.io/github/v/release/hmorao95/pyesios-client)](https://github.com/hmorao95/pyesios-client/releases)
 [![Python](https://img.shields.io/badge/python-3.12%2B-blue.svg)](https://www.python.org/downloads/)
 [![uv](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json)](https://github.com/astral-sh/uv)
 [![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
@@ -35,27 +39,31 @@ technology, demand and more. This wrapper handles the API's details:
 
 ## Installation
 
-Requires Python 3.12 or later. Install from GitHub with
+Requires Python 3.12 or later.
+
+```bash
+pip install pyesios-client      # or: uv add pyesios-client
+```
+
+The import name is `pyesios` and the console script `pyesios-client`. The
+package was called `esios-api` before 0.4.0; the PyPI name `esios-api` belongs
+to an unrelated project.
+
+To work on the code instead, you need [git](https://git-scm.com/downloads) and
 [uv](https://docs.astral.sh/uv/):
 
 ```bash
-uv add git+https://github.com/hmorao95/esios-api.git
-# or, with pip:
-pip install git+https://github.com/hmorao95/esios-api.git
-```
-
-To work on the code instead:
-
-```bash
-git clone https://github.com/hmorao95/esios-api.git
-cd esios-api
+git clone https://github.com/hmorao95/pyesios-client.git
+cd pyesios-client
 uv sync
 ```
 
 ### Token
 
-The ESIOS `/indicators` endpoint needs a free personal token. Request one by
-emailing `consultasios@ree.es`, then expose it as an environment variable:
+The ESIOS `/indicators` endpoint needs a free personal token. Request one with
+the form at <https://www.esios.ree.es/es/token> (or by emailing
+`consultasios@ree.es`). The token is issued to you: do not share or commit it.
+Expose it as an environment variable:
 
 ```bash
 export ESIOS_TOKEN=xxxxxxxx        # macOS / Linux
@@ -98,7 +106,7 @@ HTTP goes through [`requests`](https://requests.readthedocs.io/). Pass your
 own `requests.Session` (proxies, adapters, headers) with
 `EsiosClient(session=...)`; it is used as given (one still on requests' default
 User-Agent sends the package's). Otherwise the client
-creates one with the User-Agent `esios-api (+https://github.com/hmorao95/esios-api)`.
+creates one with the User-Agent `pyesios-client (+https://github.com/hmorao95/pyesios-client)`.
 
 See [`examples/quickstart.py`](examples/quickstart.py) for a runnable script.
 
@@ -157,10 +165,8 @@ the same way; others count as sub-daily. The dimension columns are strings
 ### Polars
 
 `as_polars=True` returns a `polars.DataFrame` (with `tidy=True` too). polars is
-an optional extra: `pip install polars` next to this package, or the extra from
-GitHub, `pip install "esios-api[polars] @ git+https://github.com/hmorao95/esios-api.git"`.
-Do not run `pip install "esios-api[polars]"`: the PyPI name `esios-api` belongs
-to an unrelated project.
+an optional extra: `pip install "pyesios-client[polars]"` (or
+`uv add "pyesios-client[polars]"`).
 
 ### Incremental updates
 
@@ -220,7 +226,7 @@ client = EsiosClient(throttle=2.0)  # one request every 2 s
 
 ## Command line
 
-Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
+Every method of the CLI is a subcommand; run `uv run pyesios-client --help` (or
 `uv run python -m pyesios --help`). The token comes from `ESIOS_TOKEN`.
 
 | Command | Does |
@@ -234,12 +240,12 @@ Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
 | `raw PATH [--params]` | GET any path and print the JSON |
 
 ```bash
-uv run pyesios search restricciones
-uv run pyesios archive 34 2026-09-01   # I90DIA zip into outputs/
-uv run pyesios indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
-uv run pyesios indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
-uv run pyesios indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet
-uv run pyesios update-csv pvp.csv 44 --start 2024-01-01 --end 2024-12-31 --time_trunc day
+uv run pyesios-client search restricciones
+uv run pyesios-client archive 34 2026-09-01   # I90DIA zip into outputs/
+uv run pyesios-client indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
+uv run pyesios-client indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
+uv run pyesios-client indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet
+uv run pyesios-client update-csv pvp.csv 44 --start 2024-01-01 --end 2024-12-31 --time_trunc day
 ```
 
 A bare `--out` filename is written into the `outputs/` folder (its contents are
@@ -270,10 +276,10 @@ On the command line, two flags work with any command (before or after it):
 
 ```bash
 # Colored log lines on stderr; stdout keeps only the command's output
-uv run pyesios indicator 884 --start 2024-01-01 --end 2024-01-31 --log-level info
+uv run pyesios-client indicator 884 --start 2024-01-01 --end 2024-01-31 --log-level info
 
 # Also append a full DEBUG log with timestamps (bare names go to outputs/)
-uv run pyesios --log-file esios.log indicator 44 --start 2024-01-01 --end 2024-01-31 --out pvp.csv
+uv run pyesios-client --log-file esios.log indicator 44 --start 2024-01-01 --end 2024-01-31 --out pvp.csv
 ```
 
 `--log-level` takes `debug`, `info`, `warning` (the default, which keeps the
@@ -286,9 +292,9 @@ kept in `--log-file`).
 A Sphinx documentation site lives under `docs/`: installation, a usage guide,
 the API reference generated from the docstrings, a glossary and the changelog.
 CI builds it on every push and pull request
-([Docs workflow](https://github.com/hmorao95/esios-api/actions/workflows/docs.yml),
-warnings are errors) and uploads the HTML as the `docs-html` artifact; it is not
-published online. To build it locally:
+([Docs workflow](https://github.com/hmorao95/pyesios-client/actions/workflows/docs.yml),
+warnings are errors) and publishes it to
+<https://hmorao95.github.io/pyesios-client/> from `main`. To build it locally:
 
 ```bash
 uv sync --group docs
@@ -320,6 +326,8 @@ tests/
   conftest.py         Shared pytest fixtures.
   fakes.py            A fake ESIOS behind `responses`, and canned answers, for
                       the tests.
+  test_archive.py     Tests for the archive downloads: the client methods and
+                      the `archive` command.
   test_cli.py         Tests for `pyesios.cli`; the network is faked throughout.
   test_client.py      Tests for `pyesios.client`; the network is faked
                       throughout.
@@ -327,8 +335,9 @@ tests/
   test_frames.py      Tests for `pyesios._frames`: tidy output, polars, Parquet
                       and incremental updates.
   test_init.py        Tests for the package interface: exports and versions.
-  test_live.py        Live smoke test against the real ESIOS API (run with
-                      `pytest -m live`; needs `ESIOS_TOKEN`).
+  test_live.py        Live smoke tests against the real ESIOS API (run with
+                      `pytest -m live`; the indicator test needs
+                      `ESIOS_TOKEN`).
   test_main.py        Tests for `python -m pyesios`.
 docs/                 Sphinx site.
 ```
@@ -364,7 +373,7 @@ Tests mock the HTTP layer, so they need neither a token nor network access.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *esios-api* (version 0.4.0). https://github.com/hmorao95/esios-api
+> Morão, H. (2026). *pyesios-client* (version 0.4.0). https://github.com/hmorao95/pyesios-client
 
 ## Data and terms
 
@@ -377,8 +386,11 @@ informational, non-commercial purposes, and only if you:
 
 - name Red Eléctrica clearly as the source of the data;
 - do not alter the data or distort their meaning;
-- state the date of the last update.
+- state the date of the last update;
+- use no logos or trademarks other than those that appear in the content.
 
-Any other reproduction, transformation or distribution needs REE's express
-written authorisation. This repository ships no data. Not affiliated with or
+Any other reproduction, transformation or distribution, commercial reuse
+included, needs REE's express written authorisation. The ESIOS token is
+personal to the person who registered it. This repository ships no data: the
+test fixtures are synthetic. Not affiliated with or
 endorsed by Red Eléctrica de España.

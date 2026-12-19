@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-19
+
+### Changed
+
+- **Breaking:** renamed from `esios-api` to `pyesios-client`: the repository
+  (now https://github.com/hmorao95/pyesios-client), the distribution and the
+  console script (`pyesios-client`, was `pyesios`). The import name stays
+  `pyesios`. The PyPI name `esios-api` belongs to an unrelated project; this
+  is the first release on PyPI. The User-Agent is now
+  `pyesios-client (+https://github.com/hmorao95/pyesios-client)`.
+- The polars hint now says `pip install "pyesios-client[polars]"`.
+- A published GitHub release now publishes to PyPI; the docs deploy to GitHub
+  Pages from `main`; CI runs the tests on Python 3.12 and 3.13 and spell-checks
+  `docs/` too.
+- The README's "Data and terms" adds REE's fourth reuse condition (no logos or
+  trademarks beyond those in the content), says commercial reuse needs REE's
+  written authorisation and that the token is personal. The token instructions
+  point to the request form at https://www.esios.ree.es/es/token.
+
 ### Added
 
 - `EsiosClient.archive(archive_id, day)` and `save_archive(path, archive_id,
@@ -405,12 +424,13 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and network errors, and a throttle between requests.
 - `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
 
-[Unreleased]: https://github.com/hmorao95/esios-api/compare/v0.3.5...HEAD
-[0.3.5]: https://github.com/hmorao95/esios-api/compare/v0.3.4...v0.3.5
-[0.3.4]: https://github.com/hmorao95/esios-api/compare/v0.3.3...v0.3.4
-[0.3.3]: https://github.com/hmorao95/esios-api/compare/v0.3.2...v0.3.3
-[0.3.2]: https://github.com/hmorao95/esios-api/compare/v0.3.1...v0.3.2
-[0.3.1]: https://github.com/hmorao95/esios-api/compare/v0.3.0...v0.3.1
-[0.3.0]: https://github.com/hmorao95/esios-api/compare/v0.2.0...v0.3.0
-[0.2.0]: https://github.com/hmorao95/esios-api/releases/tag/v0.2.0
-[0.1.0]: https://github.com/hmorao95/esios-api/releases/tag/v0.1.0
+[Unreleased]: https://github.com/hmorao95/pyesios-client/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/hmorao95/pyesios-client/compare/v0.3.5...v0.4.0
+[0.3.5]: https://github.com/hmorao95/pyesios-client/compare/v0.3.4...v0.3.5
+[0.3.4]: https://github.com/hmorao95/pyesios-client/compare/v0.3.3...v0.3.4
+[0.3.3]: https://github.com/hmorao95/pyesios-client/compare/v0.3.2...v0.3.3
+[0.3.2]: https://github.com/hmorao95/pyesios-client/compare/v0.3.1...v0.3.2
+[0.3.1]: https://github.com/hmorao95/pyesios-client/compare/v0.3.0...v0.3.1
+[0.3.0]: https://github.com/hmorao95/pyesios-client/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/hmorao95/pyesios-client/releases/tag/v0.2.0
+[0.1.0]: https://github.com/hmorao95/pyesios-client/releases/tag/v0.1.0

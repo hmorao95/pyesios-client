@@ -1,5 +1,5 @@
 [project]
-name = "esios-api"
+name = "pyesios-client"
 version = "0.4.0"
 description = "A small, friendly Python client for the ESIOS API (Red Eléctrica de España)."
 readme = "README.md"
@@ -25,15 +25,16 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/hmorao95/esios-api"
-Repository = "https://github.com/hmorao95/esios-api"
-Issues = "https://github.com/hmorao95/esios-api/issues"
+Homepage = "https://github.com/hmorao95/pyesios-client"
+Repository = "https://github.com/hmorao95/pyesios-client"
+Issues = "https://github.com/hmorao95/pyesios-client/issues"
+Changelog = "https://github.com/hmorao95/pyesios-client/blob/main/CHANGELOG.md"
 "Data source" = "https://api.esios.ree.es/"
 
 [project.scripts]
 # cli(), not main() directly: the console-script wrapper passes the entry
 # point's return value to sys.exit; cli() returns None and sets UTF-8 pipes.
-pyesios = "pyesios.cli:cli"
+pyesios-client = "pyesios.cli:cli"
 
 [project.optional-dependencies]
 polars = [

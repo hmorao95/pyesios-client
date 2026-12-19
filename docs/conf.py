@@ -1,15 +1,15 @@
-"""This module holds the Sphinx configuration for the esios-api documentation site."""
+"""This module holds the Sphinx configuration for the pyesios-client documentation site."""
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
 from importlib import metadata  # For the installed package version shown as the release
 
-project = "esios-api"
+project = "pyesios-client"
 author = "Hugo Morão"
 copyright = "2026, Hugo Morão"  # noqa: A001 - Sphinx requires this global name
 
 try:
-    release = metadata.version("esios-api")
+    release = metadata.version("pyesios-client")
 except metadata.PackageNotFoundError:  # pragma: no cover - not installed
     release = "0.0.0"
 version = release
@@ -38,8 +38,8 @@ intersphinx_mapping = {
 }
 
 html_theme = "pydata_sphinx_theme"
-html_title = "esios-api"
+html_title = "pyesios-client"
 html_theme_options = {
-    "github_url": "https://github.com/hmorao95/esios-api",
+    "github_url": "https://github.com/hmorao95/pyesios-client",
     "navigation_with_keys": True,
 }

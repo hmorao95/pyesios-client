@@ -3,8 +3,8 @@ This module provides a thin, dependency-light client for the ESIOS API.
 
 ESIOS (``https://api.esios.ree.es``) is the public information system of the
 Spanish transmission system operator, Red Eléctrica de España. Its
-``/indicators`` endpoint needs a free personal token, requested by email from
-``consultasios@ree.es``. The token is read from the ``ESIOS_TOKEN`` environment
+``/indicators`` endpoint needs a free personal token, requested through the
+form at ``https://www.esios.ree.es/es/token``. The token is read from the ``ESIOS_TOKEN`` environment
 variable or passed to :class:`EsiosClient`; it is never written to disk. The
 daily files of the ``/archives`` endpoint (I90DIA and the other operator
 archives) download without a token.
@@ -118,7 +118,7 @@ _LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 
 # Carried by every session the client creates, and sent in place of requests'
 # default on a caller's ``session=``; a User-Agent of the caller's own is kept.
-_USER_AGENT = "esios-api (+https://github.com/hmorao95/esios-api)"
+_USER_AGENT = "pyesios-client (+https://github.com/hmorao95/pyesios-client)"
 
 # Start/end text at year, quarter or month precision; see ``_fmt``.
 _YEAR = re.compile(r"(\d{4})")
@@ -332,8 +332,8 @@ class EsiosClient(BaseClient):
             second (a ``ValueError`` subclass from ``wrapkit.http``).
     """
 
-    distribution = "esios-api"
-    project_url = "https://github.com/hmorao95/esios-api"
+    distribution = "pyesios-client"
+    project_url = "https://github.com/hmorao95/pyesios-client"
     default_base_url = DEFAULT_BASE_URL
     default_timeout = 90.0
     rate_limit = RATE_LIMIT
@@ -410,7 +410,7 @@ class EsiosClient(BaseClient):
     @override
     def _user_agent(self) -> str:
         """
-        This method returns the package's User-Agent, ``esios-api (+<project URL>)``.
+        This method returns the package's User-Agent, ``pyesios-client (+<project URL>)``.
 
         Returns:
             str: The User-Agent sent unless a caller's session has its own.
@@ -474,8 +474,8 @@ class EsiosClient(BaseClient):
         if not self._api_key:
             msg = (
                 "No ESIOS token. Pass token=... or set the ESIOS_TOKEN "
-                "environment variable (request a free token from "
-                "consultasios@ree.es)."
+                "environment variable (request a free personal token at "
+                "https://www.esios.ree.es/es/token)."
             )
             raise EsiosAuthError(msg)
         return {"Accept": _ACCEPT, "Content-Type": "application/json"}
