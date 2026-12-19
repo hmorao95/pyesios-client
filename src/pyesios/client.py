@@ -429,7 +429,7 @@ class EsiosClient(BaseClient):
                 once the retries are used up.
             EsiosError: On a network error once the retries are used up, or on
                 any other failure to send the request.
-        """  # ruff: ignore[docstring-extraneous-exception] - the HTTP errors are raised by _check, inside _send
+        """  # ruff: ignore[extraneous-docstring-exception] - the HTTP errors are raised by _check, inside _send
         url = f"{self.base_url}{path}"
         # Encode the query here (not via requests' ``params=``) so the URL that
         # is sent, logged and named in errors is exactly ``urlencode(doseq)``.
