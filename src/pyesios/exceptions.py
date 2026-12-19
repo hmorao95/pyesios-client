@@ -8,7 +8,13 @@ A ``throttle`` faster than the request limit raises wrapkit's
 
 from wrapkit.http import RateLimitError  # For re-export of wrapkit's rate-limit error
 
-__all__ = ["EsiosAuthError", "EsiosError", "EsiosHTTPError", "RateLimitError"]
+__all__ = [
+    "EsiosAuthError",
+    "EsiosError",
+    "EsiosHTTPError",
+    "EsiosNoFileError",
+    "RateLimitError",
+]
 
 
 class EsiosError(Exception):
@@ -21,3 +27,7 @@ class EsiosAuthError(EsiosError):
 
 class EsiosHTTPError(EsiosError):
     """This class signals that ESIOS returned a non-retryable HTTP error."""
+
+
+class EsiosNoFileError(EsiosError):
+    """This class signals that ESIOS has no archive file for the requested day."""

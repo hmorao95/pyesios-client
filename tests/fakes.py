@@ -10,7 +10,7 @@ from __future__ import annotations  # For postponed evaluation of annotations
 
 import json  # For the fake's JSON bodies
 import re  # For matching every URL
-from dataclasses import dataclass  # For the Status answer type
+from dataclasses import dataclass  # For the Status and File answer types
 from pathlib import Path  # For the repository root
 from typing import Any  # For the canned JSON payload hints
 
@@ -48,7 +48,15 @@ class Status:
     headers: dict[str, str] | None = None
 
 
-Item = dict[str, Any] | Status | Exception
+@dataclass(frozen=True)
+class File:
+    """This class is a 200 answer carrying a file: raw bytes and their headers."""
+
+    body: bytes
+    headers: dict[str, str] | None = None
+
+
+Item = dict[str, Any] | Status | File | Exception
 
 
 class FakeApi:
@@ -56,7 +64,8 @@ class FakeApi:
     This class is a ``responses`` callback standing in for ESIOS that records each request.
 
     Each call pops the next queued item (the last one repeats): a dict is
-    answered as a 200 JSON body, a :class:`Status` as that HTTP error, and an
+    answered as a 200 JSON body, a :class:`File` as a 200 file answer, a
+    :class:`Status` as that HTTP error, and an
     exception (e.g. ``requests.ConnectionError``) is raised from the transport.
     """
 
@@ -68,7 +77,7 @@ class FakeApi:
 
     def __call__(
         self, request: requests.PreparedRequest
-    ) -> tuple[int, dict[str, str], str]:
+    ) -> tuple[int, dict[str, str], str | bytes]:
         """This method records the request and returns or raises the next answer."""
         self.requests.append(request)
         self.urls.append(str(request.url))
@@ -77,6 +86,8 @@ class FakeApi:
             raise item
         if isinstance(item, Status):
             return item.code, dict(item.headers or {}), item.body
+        if isinstance(item, File):
+            return 200, dict(item.headers or {}), item.body
         return 200, {"Content-Type": "application/json"}, json.dumps(item)
 
     def timeout(self, index: int = 0) -> object:

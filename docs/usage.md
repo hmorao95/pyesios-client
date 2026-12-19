@@ -42,6 +42,36 @@ Some indicators:
 
 Run `client.search(...)` to discover the rest of the catalog.
 
+## Archive files
+
+The `/archives` endpoint serves the operator's daily files, and it needs **no
+token**. Archive `34` is I90DIA: unit-level programmes and redispatch, with the
+restriction type of each technical-constraint redispatch (for example `SOT`,
+transmission overvoltage, and `COT`, voltage control), published 90 days after
+the day. `archive` returns the file's bytes; `save_archive` writes it to a file,
+or into an existing folder under the name ESIOS gives it.
+
+```python
+from pyesios import EsiosClient, EsiosNoFileError
+
+client = EsiosClient()  # no token needed for archives
+
+zipped = client.archive(34, "2026-09-01")  # bytes of the I90DIA zip
+client.save_archive("raw/", 34, "2026-09-01")
+# -> raw/34-I90DIA-2026-09-01T23-59-59Z+00-00.zip
+
+try:
+    client.archive(34, "2030-01-01")
+except EsiosNoFileError:
+    pass  # ESIOS has no file for that day (not yet published, or none)
+```
+
+The day is `YYYY-MM-DD`, a `date` or a `datetime` (cut to its date); `locale`
+is `"es"` (default) or `"en"`. ESIOS answers a day without a file with HTTP 200
+and a JSON message instead of a file; the client raises `EsiosNoFileError` (a
+subclass of `EsiosError`), so a loop over days can skip them. Downloads keep
+to the same one request per second and retry rules as the JSON endpoints.
+
 ## Tidy output
 
 `tidy=True` (opt-in; the default frame is unchanged) returns a long DataFrame
@@ -138,7 +168,8 @@ no robots.txt (read 5 December 2026). This client uses one request per second.
 ## Command line
 
 Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
-`uv run python -m pyesios --help`). The token comes from `ESIOS_TOKEN`.
+`uv run python -m pyesios --help`). The token comes from `ESIOS_TOKEN`; the
+`archive` command needs none.
 
 | Command | Does |
 |---|---|
@@ -147,10 +178,12 @@ Every method of the CLI is a subcommand; run `uv run pyesios --help` (or
 | `indicator ID [--start] [--end] [--time_trunc] [--geo_ids] [--out] [--tidy]` | fetch a time series |
 | `to-parquet PATH ID [--start] [--end] [--time_trunc] [--geo_ids] [--tidy]` | write a time series to Parquet |
 | `update-csv PATH ID [--start] [--end] [--time_trunc] [--geo_ids] [--tidy]` | create or incrementally update a CSV |
+| `archive ID DAY [--out] [--locale]` | download one day's archive file (no token) |
 | `raw PATH [--params]` | GET any path and print the JSON |
 
 ```bash
 uv run pyesios search restricciones
+uv run pyesios archive 34 2026-09-01   # I90DIA zip into outputs/
 uv run pyesios indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
 uv run pyesios indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
 uv run pyesios indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet

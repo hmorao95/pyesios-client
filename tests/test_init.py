@@ -19,12 +19,13 @@ def test_version_matches_citation_and_readme() -> None:
 
 
 def test_public_names() -> None:
-    """This function checks that the package exports the same names as before the move to the standard layout."""
+    """This function checks that the package exports the same names as before the move to the standard layout, plus EsiosNoFileError."""
     assert sorted(pyesios.__all__) == [
         "EsiosAuthError",
         "EsiosClient",
         "EsiosError",
         "EsiosHTTPError",
+        "EsiosNoFileError",
         "RateLimitError",
         "main",
     ]

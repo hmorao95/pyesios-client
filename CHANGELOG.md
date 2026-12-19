@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- `EsiosClient.archive(archive_id, day)` and `save_archive(path, archive_id,
+  day)` download one day's file from the `/archives` endpoint, such as archive
+  34 (I90DIA: unit-level redispatch by restriction type). No token is needed;
+  one is sent when the client has it. The download goes through the same
+  throttle, retries and same-host redirect rule as every other request. A day
+  without a file, which ESIOS answers with HTTP 200 and a JSON message, raises
+  the new `EsiosNoFileError` (an `EsiosError`). `save_archive` into a folder
+  keeps ESIOS's file name, reduced to its last path component. New CLI command
+  `archive ID DAY`.
+
+### Fixed
+
+- Tests marked `live` now reach the network; the autouse offline fixture had
+  blocked them, so `pytest -m live` failed even with `ESIOS_TOKEN` set.
+
 ### Security
 
 - The polars hint no longer says `pip install "esios-api[polars]"`. The PyPI

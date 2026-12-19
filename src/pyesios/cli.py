@@ -3,8 +3,9 @@ This module provides the command-line interface for :mod:`pyesios`, built with p
 
 The ``pyesios`` console script and ``python -m pyesios`` both run :func:`cli`,
 which switches piped output to UTF-8 and runs :func:`main`. That exposes the
-:class:`~pyesios.client.EsiosClient` catalog and time-series methods as
-subcommands. The token is read from ``ESIOS_TOKEN``.
+:class:`~pyesios.client.EsiosClient` catalog, time-series and archive methods
+as subcommands. The token is read from ``ESIOS_TOKEN``; the ``archive`` command
+needs none.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -13,6 +14,7 @@ import io  # For spotting the text streams to switch to UTF-8
 import json  # For printing the ``raw`` answer as JSON
 import logging  # For the package logger
 import sys  # For the standard streams and the exit code
+from pathlib import Path  # For the default archive folder and the log file path
 from typing import TYPE_CHECKING, Any  # For type-only imports and the params hint
 
 from wrapkit.cli import resolve_out, run  # For the outputs folder and running Fire
@@ -23,8 +25,6 @@ from pyesios.client import EsiosClient  # For the client the CLI wraps
 from pyesios.exceptions import EsiosError  # For the errors shown as one line
 
 if TYPE_CHECKING:
-    from pathlib import Path  # For the log file path hint
-
     import pandas as pd  # For the catalog frame hints
 
 _CATALOG_COLUMNS = ["id", "name"]
@@ -40,6 +40,9 @@ _CLI_HANDLER_FLAG = "_pyesios_cli_handler"
 
 # Boolean flags pinned to ``True`` wherever they appear (see ``main``).
 _BOOL_FLAGS = ("tidy",)
+
+# Default folder for CLI output files.
+_OUTPUTS = "outputs"
 
 # Digits in a bare year such as ``2024``, accepted for ``--start``/``--end``.
 _YEAR_LENGTH = 4
@@ -326,6 +329,31 @@ class _Cli:
             tidy=tidy,
         )
         return f"Wrote {len(changed):,} new/revised rows -> {target}"
+
+    def archive(
+        self, archive_id: int, day: str, *, out: str | None = None, locale: str = "es"
+    ) -> str:
+        """
+        This method downloads one day's archive file, such as ``34`` (I90DIA); no token needed.
+
+        Args:
+            archive_id (int): Numeric ESIOS archive id, e.g. ``34``.
+            day (str): The day, ``YYYY-MM-DD``.
+            out (str | None): Destination file or existing folder; a bare file
+                name goes to ``outputs/``. By default the file is written into
+                ``outputs/`` under the name ESIOS gives it.
+            locale (str): ``es`` (default) or ``en``.
+
+        Returns:
+            str: A status line naming the file written.
+        """
+        if out:
+            target = self._resolve_out(out)
+        else:
+            Path(_OUTPUTS).mkdir(parents=True, exist_ok=True)
+            target = _OUTPUTS
+        written = self._client.save_archive(target, archive_id, str(day), locale=locale)
+        return f"Wrote {written}"
 
     def raw(self, path: str, params: dict[str, Any] | None = None) -> str:
         """

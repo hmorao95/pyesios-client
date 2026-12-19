@@ -24,8 +24,15 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture(autouse=True)
-def _offline() -> Iterator[None]:
-    """This function routes every ``requests`` call to ``responses``; unmatched ones fail."""
+def _offline(request: pytest.FixtureRequest) -> Iterator[None]:
+    """
+    This function routes every ``requests`` call to ``responses``; unmatched ones fail.
+
+    Tests marked ``live`` are left on the real network, which is their point.
+    """
+    if request.node.get_closest_marker("live"):
+        yield
+        return
     responses.start()
     yield
     responses.stop()

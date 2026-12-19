@@ -245,7 +245,9 @@ include = ["src", "tests"]
 pythonpath = ["src"]
 testpaths = ["tests"]
 addopts = "-v --force-sugar --cov=src --cov-report=term-missing -m 'not live'"
-markers = ["live: hits the real ESIOS API and needs ESIOS_TOKEN (run with -m live)"]
+markers = [
+    "live: hits the real ESIOS API; most need ESIOS_TOKEN (run with -m live)",
+]
 filterwarnings = [
     "error",
     "ignore::DeprecationWarning",

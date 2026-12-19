@@ -5,7 +5,9 @@ ESIOS (``https://api.esios.ree.es``) is the public information system of the
 Spanish transmission system operator, Red Eléctrica de España. Its
 ``/indicators`` endpoint needs a free personal token, requested by email from
 ``consultasios@ree.es``. The token is read from the ``ESIOS_TOKEN`` environment
-variable or passed to :class:`EsiosClient`; it is never written to disk.
+variable or passed to :class:`EsiosClient`; it is never written to disk. The
+daily files of the ``/archives`` endpoint (I90DIA and the other operator
+archives) download without a token.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -17,6 +19,8 @@ import math  # For the uncapped retry wait
 import os  # For the ESIOS_TOKEN environment variable
 import re  # For the year, quarter and month patterns
 import urllib.parse  # For checking the base URL's scheme and host
+from datetime import date  # For date arguments and archive days
+from pathlib import Path  # For archive files and the Parquet and CSV paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
     Any,  # For the decoded JSON and pass-through arguments
@@ -43,12 +47,11 @@ from pyesios.exceptions import (
     EsiosAuthError,  # For a missing or rejected token
     EsiosError,  # For network and request errors
     EsiosHTTPError,  # For HTTP error answers
+    EsiosNoFileError,  # For an archive day without a file
 )
 
 if TYPE_CHECKING:
     from collections.abc import Iterable  # For the geo_ids hint
-    from datetime import date  # For date arguments
-    from pathlib import Path  # For the Parquet and CSV path hints
 
     import polars as pl  # For the polars return type
     from wrapkit.http import GiveUpEvent, RetryEvent  # For the retry hook events
@@ -58,6 +61,10 @@ TIDY_DIMENSIONS = ("indicator_id", "geo_id", "geo_name")
 
 DEFAULT_BASE_URL = "https://api.esios.ree.es"
 _ACCEPT = "application/json; application/vnd.esios-api-v2+json"
+# Archive files come as zip, xls, xml or csv depending on the archive.
+_ARCHIVE_ACCEPT = "*/*"
+# The file name in ``Content-Disposition: attachment; filename=...``.
+_FILENAME = re.compile(r"filename\*?=(?:UTF-8'')?\"?([^\";]+)\"?", re.IGNORECASE)
 _ISO_DATE_LENGTH = 10  # len("YYYY-MM-DD")
 _HTTP_UNAUTHORIZED = 401
 _HTTP_BAD_REQUEST = 400
@@ -117,6 +124,8 @@ _USER_AGENT = "esios-api (+https://github.com/hmorao95/esios-api)"
 _YEAR = re.compile(r"(\d{4})")
 _QUARTER = re.compile(r"(\d{4})-?[Qq]([1-4])")
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
+# An archive day; see ``_archive_day``.
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 # The package logger. As a library it only emits records; its NullHandler keeps
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
@@ -235,6 +244,54 @@ def _request_error(exc: BaseException, token: str | None) -> EsiosError:
         return EsiosError(msg)
     msg = f"ESIOS request failed: {detail}"
     return EsiosError(msg)
+
+
+def _archive_day(value: str | date) -> str:
+    """
+    This function returns the ``YYYY-MM-DD`` text of an archive day.
+
+    Args:
+        value (str | date): A date, a datetime or ``YYYY-MM-DD`` text (a longer
+            ISO datetime is cut to its date).
+
+    Returns:
+        str: The day as ``YYYY-MM-DD``.
+
+    Raises:
+        ValueError: If the value is not a calendar date.
+    """
+    text = value.isoformat() if isinstance(value, date) else str(value)
+    day = text[:_ISO_DATE_LENGTH]
+    msg = f"An archive day must be YYYY-MM-DD, got {text!r}"
+    # ``fromisoformat`` alone would also take the basic form ``20260901``.
+    if not _DAY.fullmatch(day):
+        raise ValueError(msg)
+    try:
+        date.fromisoformat(day)
+    except ValueError:
+        raise ValueError(msg) from None
+    return day
+
+
+def _attachment_name(header: str | None) -> str | None:
+    """
+    This function returns the bare file name a ``Content-Disposition`` header gives.
+
+    Only the last path component is kept, so a name such as ``../x.zip`` cannot
+    write outside the folder it is saved into.
+
+    Args:
+        header (str | None): The ``Content-Disposition`` value, if any.
+
+    Returns:
+        str | None: The file name, or ``None`` if the header names none.
+    """
+    match = _FILENAME.search(header or "")
+    if not match:
+        return None
+    name = urllib.parse.unquote(match[1]).replace("\\", "/").rsplit("/", 1)[-1]
+    name = name.strip()
+    return None if name in {"", ".", ".."} else name
 
 
 class EsiosClient(BaseClient):
@@ -655,6 +712,102 @@ class EsiosClient(BaseClient):
         if gave_up is not None:
             msg += f" and asks to retry after {gave_up.retry_after} s; not retrying"
         raise EsiosHTTPError(msg)
+
+    # -- archives ----------------------------------------------------------
+    def _archive_response(
+        self, archive_id: int | str, day: str | date, locale: str
+    ) -> requests.Response:
+        """
+        This method downloads one day of an archive and checks that a file came back.
+
+        The request goes through the same path as every other (throttle,
+        retries, same-origin redirects and ``_check``); the token is sent only
+        when the client has one, since archives need none.
+
+        Args:
+            archive_id (int | str): Numeric ESIOS archive id.
+            day (str | date): The day, ``YYYY-MM-DD`` or a date.
+            locale (str): ``"es"`` or ``"en"``.
+
+        Returns:
+            requests.Response: The answer carrying the file.
+
+        Raises:
+            EsiosNoFileError: If ESIOS has no file for that day (it answers
+                HTTP 200 with a JSON message instead of a file).
+        """
+        text = _archive_day(day)
+        query = urllib.parse.urlencode({"date": text, "locale": locale})
+        path = f"/archives/{urllib.parse.quote(str(archive_id), safe='')}/download"
+        url = f"{self.base_url}{path}?{query}"
+        resp = self._follow(url, {"Accept": _ARCHIVE_ACCEPT})
+        if "json" in resp.headers.get("Content-Type", "").lower():
+            try:
+                body = json.loads(resp.content)
+            except ValueError:
+                body = None
+            detail = (
+                str(body.get("message", "")).strip() if isinstance(body, dict) else ""
+            )
+            msg = f"ESIOS has no file for archive {archive_id} on {text}"
+            raise EsiosNoFileError(f"{msg}: {detail}" if detail else msg)
+        self.logger.info(
+            "Fetched %d bytes of archive %s for %s", len(resp.content), archive_id, text
+        )
+        return resp
+
+    def archive(
+        self, archive_id: int | str, day: str | date, *, locale: str = "es"
+    ) -> bytes:
+        """
+        This method downloads one day's file of an ESIOS archive, without needing a token.
+
+        Archives are the operator's daily files, such as ``34`` (I90DIA: unit
+        programmes and redispatch by restriction type, published 90 days after
+        the day). Most come as a zip of CSV or Excel sheets.
+
+        Args:
+            archive_id (int | str): Numeric ESIOS archive id, e.g. ``34``.
+            day (str | date): The day, ``YYYY-MM-DD`` or a date.
+            locale (str): ``"es"`` (default) or ``"en"``.
+
+        Returns:
+            bytes: The file as served.
+        """
+        return self._archive_response(archive_id, day, locale).content
+
+    def save_archive(
+        self,
+        path: str | Path,
+        archive_id: int | str,
+        day: str | date,
+        *,
+        locale: str = "es",
+    ) -> Path:
+        """
+        This method downloads one day's archive file and writes it to disk.
+
+        Args:
+            path (str | Path): Destination file, or an existing folder, in which
+                case the file keeps the name ESIOS gives it (for example
+                ``34-I90DIA-2026-09-01T23-59-59Z+00-00.zip``). Missing parent
+                folders of a file path are created.
+            archive_id (int | str): Numeric ESIOS archive id, e.g. ``34``.
+            day (str | date): The day, ``YYYY-MM-DD`` or a date.
+            locale (str): ``"es"`` (default) or ``"en"``.
+
+        Returns:
+            Path: The file that was written.
+        """
+        resp = self._archive_response(archive_id, day, locale)
+        target = Path(path)
+        if target.is_dir():
+            name = _attachment_name(resp.headers.get("Content-Disposition"))
+            target /= name or f"archive-{archive_id}-{_archive_day(day)}"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(resp.content)
+        self.logger.info("Wrote archive %s to %s", archive_id, target)
+        return target
 
     # -- catalog -----------------------------------------------------------
     @overload

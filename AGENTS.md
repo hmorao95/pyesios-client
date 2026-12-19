@@ -8,8 +8,9 @@ may find it useful too.
 `esios-api` (import name `pyesios`) is a small, typed Python client for the
 ESIOS API of Red Eléctrica de España (the Spanish transmission system
 operator). It authenticates with a personal token, searches the indicator
-catalog and pulls indicator time series (prices, redispatch costs, generation
-programmes) into tidy pandas DataFrames, with retries, throttling and a
+catalog, pulls indicator time series (prices, redispatch costs, generation
+programmes) into tidy pandas DataFrames and downloads the token-free daily
+archive files (`/archives`, e.g. I90DIA), with retries, throttling and a
 python-fire CLI. It mirrors the conventions of [`eia-api`](https://github.com/hmorao95/eia-api).
 
 Layout:

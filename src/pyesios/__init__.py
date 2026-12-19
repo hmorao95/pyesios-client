@@ -7,10 +7,12 @@ de España. The implementation lives in :mod:`pyesios.client` and
 ``from pyesios import EsiosClient`` is enough.
 
 Exports:
-    EsiosClient: The client for the indicator catalog and time series.
+    EsiosClient: The client for the indicator catalog, time series and
+        archive files.
     EsiosError: Base error for pyesios.
     EsiosAuthError: The token is missing or was rejected.
     EsiosHTTPError: A non-retryable HTTP error was returned by ESIOS.
+    EsiosNoFileError: ESIOS has no archive file for the requested day.
     RateLimitError: A ``throttle`` faster than the request limit was asked for.
     main: Entry point for the ``python-fire`` command-line interface.
 """
@@ -23,6 +25,7 @@ from pyesios.exceptions import (
     EsiosAuthError,  # For re-export of the token error
     EsiosError,  # For re-export of the base error
     EsiosHTTPError,  # For re-export of the HTTP error
+    EsiosNoFileError,  # For re-export of the missing-archive-file error
     RateLimitError,  # For re-export of the rate-limit error
 )
 
@@ -31,6 +34,7 @@ __all__ = [
     "EsiosClient",
     "EsiosError",
     "EsiosHTTPError",
+    "EsiosNoFileError",
     "RateLimitError",
     "main",
 ]
