@@ -8,6 +8,7 @@ from pathlib import Path  # For the tmp_path hints
 
 import pandas as pd  # For the expected frames and dtypes
 import pytest  # For fixtures, parametrize and raises checks
+from wrapkit.incremental import SchemaChangeError  # For the shape-change error
 
 from fakes import (
     INDICATOR_PAYLOAD,  # For the canned indicator
@@ -221,6 +222,32 @@ def test_update_csv_empty_first_run_writes_no_blank_file(
     install(hourly_payload(1.0))
     assert len(esios.update_csv(path, 44)) == 2
     assert len(pd.read_csv(path)) == 2
+
+
+def test_update_csv_empty_later_fetch_keeps_the_file(
+    monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that a later fetch without values leaves the stored file as it was."""
+    path = tmp_path / "ind.csv"
+    install(hourly_payload(1.0))
+    esios.update_csv(path, 44)
+    written = path.read_bytes()
+    install({"indicator": {"name": "n", "values": []}})
+    assert esios.update_csv(path, 44).empty
+    assert path.read_bytes() == written
+
+
+def test_update_csv_refuses_the_other_shape(
+    monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that a tidy update of a default-shape CSV raises and leaves the file as it was."""
+    path = tmp_path / "ind.csv"
+    install(hourly_payload(1.0))
+    esios.update_csv(path, 44)
+    written = path.read_bytes()
+    with pytest.raises(SchemaChangeError, match="lack"):
+        esios.update_csv(path, 44, tidy=True)
+    assert path.read_bytes() == written
 
 
 @pytest.mark.parametrize(

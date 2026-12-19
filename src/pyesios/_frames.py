@@ -7,10 +7,11 @@ end, and :meth:`~pyesios.EsiosClient.update_csv` and
 :func:`update_csv_file` and :func:`new_rows`. The polars conversion, the tidy
 column order and dtypes and the Parquet writer come from ``wrapkit``, shared by
 the wrappers so their files can be combined. The timestamp handling and the
-incremental logic stay here: the default shape is keyed on a tz-aware
-``datetime`` compared in UTC, keys are typed from the fresh frame, a shape
-mismatch is a clear error and the merged file is sorted on typed keys, none of
-which ``wrapkit.incremental`` does.
+comparison behind :func:`new_rows` stay here: the default shape is keyed on a
+tz-aware ``datetime`` compared in UTC, keys are typed from the fresh frame and
+a shape mismatch is a clear error. :func:`update_csv_file` hands the update to
+wrapkit's ``update_frame``, which compares timestamp keys in UTC too, refuses a
+file with other columns and writes it with the same bytes on every run.
 """
 
 from __future__ import annotations  # For postponed evaluation of annotations
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For the pandas frames the helpers reshape
 from wrapkit import frames as wrapkit_frames  # For the tidy conversion
+from wrapkit.incremental import update_frame  # For updating a stored CSV in one call
 from wrapkit.io import write_frame  # For writing the Parquet file
 
 if TYPE_CHECKING:
@@ -219,34 +221,6 @@ def _key_text(column: pd.Series, reference: pd.Series) -> pd.Series:
     return as_object.where(column.notna(), "").astype(str)
 
 
-def _align(frame: pd.DataFrame, fresh: pd.DataFrame, keys: list[str]) -> pd.DataFrame:
-    """
-    This function casts ``frame``'s key columns to the types of ``fresh`` for concatenation.
-
-    Timestamp keys are parsed into ``fresh``'s dtype (same time zone); other
-    keys become strings, so stored and fresh rows collide on the same key.
-
-    Args:
-        frame (pd.DataFrame): A stored or fresh frame.
-        fresh (pd.DataFrame): The freshly fetched frame.
-        keys (list[str]): The key columns.
-
-    Returns:
-        pd.DataFrame: A copy of ``frame`` with aligned key columns.
-    """
-    out = frame.copy()
-    for key in keys:
-        reference = fresh[key]
-        if isinstance(reference.dtype, pd.DatetimeTZDtype):
-            parsed = pd.to_datetime(out[key], utc=True, errors="coerce")
-            out[key] = parsed.dt.tz_convert(reference.dtype.tz)
-        elif pd.api.types.is_datetime64_any_dtype(reference):
-            out[key] = pd.to_datetime(out[key], errors="coerce")
-        else:
-            out[key] = _key_text(out[key], reference)
-    return out
-
-
 def read_existing(
     existing: pd.DataFrame | str | Path, fresh: pd.DataFrame
 ) -> pd.DataFrame:
@@ -365,11 +339,14 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
     """
     This function upserts ``fresh`` into the CSV at ``path`` and returns the changed rows.
 
-    The first run writes ``fresh`` whole, unless it has no columns at all (an
-    empty answer in the default shape), which would make a blank file; then no
-    file is written yet. Later runs keep stored rows absent from ``fresh``,
-    overwrite revised values, append new keys, sort and rewrite the file. If
-    nothing changed the file is left untouched.
+    The update is wrapkit's ``update_frame``. The first run writes ``fresh``
+    whole, unless it has no columns at all (an empty answer in the default
+    shape), which would make a blank file; then no file is written yet. Later
+    runs keep stored rows absent from ``fresh``, overwrite revised values and
+    append new keys. Rows are sorted by the key (``date`` last) and the file
+    has the same bytes on every run; if nothing changed it is left untouched.
+    Timestamp keys are compared in UTC, so rows written with changing UTC
+    offsets still match. A zero-byte or blank file counts as no prior extract.
 
     Args:
         path (str | Path): The CSV to create or update.
@@ -377,37 +354,49 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
 
     Returns:
         pd.DataFrame: The new and revised rows; empty if already up to date.
-    """
+
+    Raises:
+        SchemaChangeError: If the stored file has other columns than ``fresh``
+            (for example a default-shape file updated with a tidy fetch); a
+            ``ValueError``, raised by wrapkit's ``update_frame``.
+    """  # ruff: ignore[extraneous-docstring-exception] - raised by update_frame
     path = Path(path)
     fresh = fresh.reset_index(drop=True)
-    if fresh.columns.empty and not path.exists():
-        _log.info("Nothing fetched; %s not created", path)
+    if fresh.columns.empty:
+        # An empty answer in the default shape has no columns: nothing to add,
+        # and on a first run writing it would leave a blank file.
+        if path.exists():
+            _log.info("%s is already up to date", path)
+        else:
+            _log.info("Nothing fetched; %s not created", path)
         return fresh
-    if not path.exists():
-        fresh.to_csv(path, index=False)
-        _log.info("Created %s with %d rows", path, len(fresh))
-        return fresh
-    existing = read_existing(path, fresh)
-    changed = select_new(fresh, existing)
-    if changed.empty:
-        _log.info("%s is already up to date", path)
-        return changed
+    if path.exists() and path.stat().st_size and not path.read_bytes().strip():
+        # A blank file (as older versions wrote) holds no extract; wrapkit
+        # reads a zero-byte file as a first run.
+        path.write_bytes(b"")
     keys = key_columns(fresh)
+    dates = [k for k in keys if pd.api.types.is_datetime64_any_dtype(fresh[k])]
     order = [k for k in keys if k != "date"] + (["date"] if "date" in keys else [])
-    combined = (
-        pd.concat(
-            [_align(existing, fresh, keys), _align(fresh, fresh, keys)],
-            ignore_index=True,
-        )
-        .drop_duplicates(subset=keys, keep="last")
-        .sort_values(order, kind="stable")
-        .reset_index(drop=True)
-    )
-    combined.to_csv(path, index=False)
-    _log.info(
-        "Upserted %d new/revised rows into %s (%d rows total)",
-        len(changed),
+    values = _value_columns(fresh)
+    result = update_frame(
         path,
-        len(combined),
+        fresh,
+        keys,
+        order,
+        value_cols=values,
+        number_cols=values,
+        text_cols=[k for k in keys if k not in dates],
+        date_cols=dates,
     )
-    return changed
+    if result.created:
+        _log.info("Created %s with %d rows", path, result.rows)
+    elif not result.written:
+        _log.info("%s is already up to date", path)
+    else:
+        _log.info(
+            "Upserted %d new/revised rows into %s (%d rows total)",
+            len(result.changes),
+            path,
+            result.rows,
+        )
+    return result.changes
