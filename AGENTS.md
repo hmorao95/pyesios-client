@@ -5,7 +5,7 @@ may find it useful too.
 
 ## What this is
 
-`esios-api` (import name `pyesios`) is a small, typed Python client for the
+`pyesios-client` (import name `pyesios`, console script `pyesios-client`) is a small, typed Python client for the
 ESIOS API of Red Eléctrica de España (the Spanish transmission system
 operator). It authenticates with a personal token, searches the indicator
 catalog, pulls indicator time series (prices, redispatch costs, generation
@@ -54,12 +54,13 @@ uv sync
 Run anything through `uv run` (the console script lives in `.venv`):
 
 ```bash
-uv run pyesios --help
+uv run pyesios-client --help
 uv run python -m pyesios search restricciones
 ```
 
-Live use needs a free token in the `ESIOS_TOKEN` environment variable (request
-one by email from consultasios@ree.es). The test suite does not need one.
+Live use needs a free personal token in the `ESIOS_TOKEN` environment variable
+(request one at https://www.esios.ree.es/es/token). The test suite does not
+need one, and archive downloads work without one.
 
 ## Quality gate (must pass before every commit)
 
@@ -80,10 +81,11 @@ uv sync --group docs && uv run sphinx-build -W --keep-going -b html docs docs/_b
 `uv run pytest` also enforces test coverage >= 98% (`fail_under` in
 `[tool.coverage.report]`).
 The docs build (warnings are errors) runs in `.github/workflows/docs.yml`; the
-site is built and uploaded as an artifact, not deployed.
+site deploys to GitHub Pages (https://hmorao95.github.io/pyesios-client/) from
+`main`.
 
-`uv run pytest -m live` runs one smoke test against the real API (it needs
-`ESIOS_TOKEN`); CI does not.
+`uv run pytest -m live` runs two smoke tests against the real API (the
+indicator one needs `ESIOS_TOKEN`, the archive one none); CI does not.
 
 Do not weaken the gate to make it pass. Fix the code, or if a rule is genuinely
 wrong for a case, add a narrowly-scoped ignore with a comment explaining why.
@@ -220,11 +222,9 @@ codespell back to the versions in `uv.lock` if it moved them past those.
      **`uv.lock`** (`uv lock`);
   3. commit, push, wait for CI;
   4. `git tag -a vX.Y.Z` and `gh release create vX.Y.Z`.
-- Releases are **GitHub releases only**: a published release does **not**
-  publish to PyPI. The package is not on PyPI, and the PyPI name
-  `esios-api` is taken by another project, so publishing would need a new
-  distribution name.
+- A published GitHub release publishes to PyPI as `pyesios-client`:
   `.github/workflows/publish.yml` (uv build + `uv publish` via PyPI Trusted
-  Publishing, no token) runs only by hand (`workflow_dispatch`); run it on the
-  release tag so it re-checks that the tag, `pyproject`, `CITATION` and `__version__`
-  versions agree, after setting up the `pypi` environment and a trusted publisher.
+  Publishing, no token) runs on `release: published`, from the release tag, and
+  first checks that the tag, `pyproject`, `CITATION` and `__version__` versions
+  agree. It needs the `pypi` environment and the PyPI trusted publisher. The old
+  name `esios-api` on PyPI is another project's.

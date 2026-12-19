@@ -30,10 +30,11 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger("pyesios")
 
-#: Shown when polars is missing. The PyPI name ``esios-api`` belongs to an
-#: unrelated project, so the hint never names an extra of that distribution:
-#: ``pip install "esios-api[polars]"`` would fetch the other project from PyPI.
-_POLARS_HINT = "polars is not installed; install it with pip install polars"
+#: Shown when polars is missing. It names this package's extra, under the PyPI
+#: name ``pyesios-client`` (``esios-api``, the old name, is another project's).
+_POLARS_HINT = (
+    'polars is not installed; install it with pip install "pyesios-client[polars]"'
+)
 
 #: Columns that hold measured values; every other column (bar ``unit``) is part
 #: of a row's key in :func:`key_columns`.
@@ -55,10 +56,8 @@ def as_polars(frame: pd.DataFrame) -> pl.DataFrame:
 
     Raises:
         ImportError: If polars is not installed; the message says to
-            ``pip install polars``.
+            ``pip install "pyesios-client[polars]"``.
     """
-    # Not wrapkit.frames.as_polars: its hint names "<dist>[polars]" on PyPI,
-    # where "esios-api" is someone else's package.
     try:
         import polars as pl  # For converting the result (an optional extra)  # ruff: ignore[import-outside-top-level] - optional dependency, imported on demand
     except ImportError as exc:

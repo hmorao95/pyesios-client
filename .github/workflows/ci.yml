@@ -12,22 +12,26 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        python-version: ["3.12", "3.13"]
+    env:
+      # Every uv command runs on the minimum supported Python.
+      UV_PYTHON: "3.12"
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # Actions are pinned to a commit, not a tag: a tag can be moved to other
+      # code. Dependabot keeps the pins current.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
-          python-version: ${{ matrix.python-version }}
+
+      - name: Set up Python
+        run: uv python install 3.12
 
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --frozen --python 3.12
 
       - name: Ruff lint
         run: uv run ruff check --output-format=github .
@@ -36,7 +40,7 @@ jobs:
         run: uv run ruff format --check .
 
       - name: Codespell
-        run: uv run codespell src tests README.md CHANGELOG.md
+        run: uv run codespell src tests docs README.md CHANGELOG.md
 
       - name: Deptry
         run: uv run deptry src
@@ -49,6 +53,36 @@ jobs:
 
       - name: Type check (ty)
         run: uv run ty check
+
+      - name: Tests
+        run: uv run pytest
+
+  test:
+    # The quality job runs on 3.12; also run the tests on each supported
+    # Python.
+    runs-on: ubuntu-latest
+    env:
+      # Overrides .python-version (3.12) for every uv command in the job.
+      UV_PYTHON: ${{ matrix.python-version }}
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --frozen --python ${{ matrix.python-version }}
 
       - name: Tests
         run: uv run pytest

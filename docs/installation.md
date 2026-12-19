@@ -2,20 +2,17 @@
 
 Requires Python 3.12 or later.
 
-The package is not on PyPI yet, so install it from GitHub with
-[uv](https://docs.astral.sh/uv/) or pip:
-
 ```bash
-uv add git+https://github.com/hmorao95/esios-api.git
-# or, with pip:
-pip install git+https://github.com/hmorao95/esios-api.git
+pip install pyesios-client      # or: uv add pyesios-client
 ```
+
+The import name is `pyesios` and the console script `pyesios-client`.
 
 To work on the code instead:
 
 ```bash
-git clone https://github.com/hmorao95/esios-api.git
-cd esios-api
+git clone https://github.com/hmorao95/pyesios-client.git
+cd pyesios-client
 uv sync
 ```
 
@@ -24,18 +21,18 @@ uv sync
 `polars` adds polars output (`as_polars=True`):
 
 ```bash
-pip install polars
-# or, together with this package from GitHub:
-pip install "esios-api[polars] @ git+https://github.com/hmorao95/esios-api.git"
+pip install "pyesios-client[polars]"
 ```
 
-This package is not on PyPI, and the PyPI name `esios-api` belongs to an
-unrelated project: `pip install "esios-api[polars]"` would install that project.
+The package was called `esios-api` before 0.4.0. That name on PyPI belongs to an
+unrelated project, so do not install `esios-api`.
 
 ## Token
 
-The ESIOS `/indicators` endpoint needs a free personal token. Request one by
-emailing `consultasios@ree.es`, then expose it as an environment variable:
+The ESIOS `/indicators` endpoint needs a free personal token. Request one with
+the form at <https://www.esios.ree.es/es/token> (or by emailing
+`consultasios@ree.es`). The token is issued to you: do not share or commit it.
+Expose it as an environment variable:
 
 ```bash
 export ESIOS_TOKEN=xxxxxxxx        # macOS / Linux

@@ -1,4 +1,4 @@
-# esios-api
+# pyesios-client
 
 A small, friendly Python client for the **ESIOS API** of Red Eléctrica de España
 (the Spanish transmission system operator). ESIOS publishes about 1,900
