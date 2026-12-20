@@ -355,7 +355,8 @@ The project uses [uv](https://docs.astral.sh/uv/), [ruff](https://docs.astral.sh
 ```bash
 uv sync
 uv run pytest               # network-mocked tests + coverage
-uv run pytest -m live       # one smoke test against the real API (needs ESIOS_TOKEN)
+uv run pytest -m live       # two smoke tests against the real API (the indicator
+                            # one needs ESIOS_TOKEN, the archive one none)
 ```
 
 Full quality gate (mirrors CI):
