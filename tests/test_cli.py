@@ -285,6 +285,23 @@ def test_cli_tidy_parquet_and_update(
     assert fire.Fire(cli, command=command).startswith("Wrote 0 new/revised rows")
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["indicator", "884"],
+        ["to-parquet", "p.parquet", "884"],
+        ["update-csv", "u.csv", "884"],
+    ],
+)
+def test_cli_time_agg(cli: esios_cli._Cli, command: list[str]) -> None:
+    """This function checks that every time-series command sends ``--time_agg``, and only when given."""
+    fake = install(hourly_payload(1.0, 2.0))
+    fire.Fire(cli, command=command)
+    assert "time_agg" not in fake.urls[-1]
+    fire.Fire(cli, command=[*command, "--time_agg", "average"])
+    assert "time_agg=average" in fake.urls[-1]
+
+
 def test_utf8_pipes(monkeypatch: pytest.MonkeyPatch) -> None:
     """This function checks that piped standard streams are switched to UTF-8."""
 

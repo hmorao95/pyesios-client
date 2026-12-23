@@ -881,6 +881,7 @@ class EsiosClient(BaseClient):
         start: str | date | None = None,
         end: str | date | None = None,
         time_trunc: str | None = "hour",
+        time_agg: str | None = None,
         geo_ids: int | str | Iterable[int | str] | None = None,
         as_dataframe: Literal[True] = True,
         tidy: bool = False,
@@ -895,6 +896,7 @@ class EsiosClient(BaseClient):
         start: str | date | None = None,
         end: str | date | None = None,
         time_trunc: str | None = "hour",
+        time_agg: str | None = None,
         geo_ids: int | str | Iterable[int | str] | None = None,
         as_dataframe: Literal[False],
         tidy: Literal[False] = False,
@@ -909,6 +911,7 @@ class EsiosClient(BaseClient):
         start: str | date | None = None,
         end: str | date | None = None,
         time_trunc: str | None = "hour",
+        time_agg: str | None = None,
         geo_ids: int | str | Iterable[int | str] | None = None,
         as_dataframe: Literal[True] = True,
         tidy: bool = False,
@@ -923,6 +926,7 @@ class EsiosClient(BaseClient):
         start: str | date | None = None,
         end: str | date | None = None,
         time_trunc: str | None = "hour",
+        time_agg: str | None = None,
         geo_ids: int | str | Iterable[int | str] | None = None,
         as_dataframe: bool = True,
         tidy: bool = False,
@@ -936,6 +940,7 @@ class EsiosClient(BaseClient):
         start: str | date | None = None,
         end: str | date | None = None,
         time_trunc: str | None = "hour",
+        time_agg: str | None = None,
         geo_ids: int | str | Iterable[int | str] | None = None,
         as_dataframe: bool = True,
         tidy: bool = False,
@@ -969,6 +974,10 @@ class EsiosClient(BaseClient):
                 (``"2005-06"`` runs through 2005-06-30).
             time_trunc (str | None): One of ``"hour"``, ``"day"``, ``"month"``,
                 ``"year"``, or ``None`` for the indicator's own granularity.
+            time_agg (str | None): How ESIOS combines the values that fall in
+                one ``time_trunc`` period: ``"sum"`` or ``"average"``. It is
+                sent only when given; ESIOS documents ``sum`` as its default,
+                so ask for ``"average"`` when grouping a price.
             geo_ids (int | str | Iterable[int | str] | None): An id or iterable
                 of ESIOS geo ids (e.g. ``8741`` for peninsular Spain). Omit for
                 the national series.
@@ -998,6 +1007,8 @@ class EsiosClient(BaseClient):
             params["end_date"] = _fmt(end, end_of_day=True)
         if time_trunc:
             params["time_trunc"] = time_trunc
+        if time_agg is not None:
+            params["time_agg"] = time_agg
         if geo_ids is not None:
             params["geo_ids[]"] = (
                 list(geo_ids) if isinstance(geo_ids, (list, tuple, set)) else geo_ids
@@ -1034,7 +1045,8 @@ class EsiosClient(BaseClient):
         Args:
             indicator_id (int | str): Numeric ESIOS indicator id.
             **kwargs (Any): Forwarded to :meth:`indicator` (``start``, ``end``,
-                ``time_trunc``, ``geo_ids``, ``tidy``, extra query parameters).
+                ``time_trunc``, ``time_agg``, ``geo_ids``, ``tidy``, extra
+                query parameters).
 
         Returns:
             pd.DataFrame: The fetched rows.
@@ -1058,7 +1070,7 @@ class EsiosClient(BaseClient):
             path (str | Path): Destination ``.parquet`` path.
             indicator_id (int | str): Numeric ESIOS indicator id.
             **kwargs (Any): Forwarded to :meth:`indicator` (``start``, ``end``,
-                ``time_trunc``, ``geo_ids``, ``tidy``, ...).
+                ``time_trunc``, ``time_agg``, ``geo_ids``, ``tidy``, ...).
 
         Returns:
             Path: The path that was written.
@@ -1110,7 +1122,7 @@ class EsiosClient(BaseClient):
             path (str | Path): The CSV to create or update in place.
             indicator_id (int | str): Numeric ESIOS indicator id.
             **kwargs (Any): Forwarded to :meth:`indicator` (``start``, ``end``,
-                ``time_trunc``, ``geo_ids``, ``tidy``, ...).
+                ``time_trunc``, ``time_agg``, ``geo_ids``, ``tidy``, ...).
 
         Returns:
             pd.DataFrame: The new and revised rows (all rows on the first run);

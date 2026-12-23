@@ -14,7 +14,13 @@ client = EsiosClient()  # token from ESIOS_TOKEN
 client.search("restricciones")[["id", "name"]]
 
 # A monthly time series as a tidy DataFrame (columns: datetime, value, geo_id, ...)
-cost = client.indicator(884, start="2021-01-01", end="2025-12-31", time_trunc="month")
+cost = client.indicator(
+    884,
+    start="2021-01-01",
+    end="2025-12-31",
+    time_trunc="month",
+    time_agg="average",
+)
 
 # Filter to peninsular Spain (geo id 8741), hourly
 df = client.indicator(
@@ -22,8 +28,14 @@ df = client.indicator(
 )
 ```
 
+ESIOS combines the values that fall in one `time_trunc` period as `time_agg`
+says: `"sum"` or `"average"`. The client sends `time_agg` only when you give it,
+and ESIOS documents `sum` as its default. A sum suits energy (MWh) but not
+prices: pass `time_agg="average"` whenever `time_trunc` is coarser than a price's
+own step. That includes the default `time_trunc="hour"` for quarter-hourly prices.
+
 `indicator(...)` accepts `start`, `end` (`"YYYY-MM-DD"` or ISO), `time_trunc`
-(`"hour" | "day" | "month" | "year"`), and `geo_ids`. The `datetime` column is
+(`"hour" | "day" | "month" | "year"`), `time_agg` and `geo_ids`. The `datetime` column is
 parsed to UTC, and a bare end date is padded so it covers the whole day. Pass
 `as_dataframe=False` for the raw `indicator` dict, or use
 {py:meth}`client.raw(path, params) <pyesios.EsiosClient.raw>` for any endpoint.
@@ -81,7 +93,12 @@ be stacked:
 
 ```python
 tidy = client.indicator(
-    884, start="2024-01-01", end="2024-12-31", time_trunc="month", tidy=True
+    884,
+    start="2024-01-01",
+    end="2024-12-31",
+    time_trunc="month",
+    time_agg="average",
+    tidy=True,
 )
 ```
 
@@ -110,6 +127,8 @@ returns only the new or revised rows and leaves the file untouched when nothing
 changed. The update is wrapkit's `update_frame`, so the file is sorted by the
 key and has the same bytes on every run. Use the same `tidy` setting on every
 run: a file of the other shape raises `wrapkit.incremental.SchemaChangeError`.
+Use the same `time_trunc` and `time_agg` too: the file does not record them, so
+another setting would mix sums and averages.
 {py:meth}`~pyesios.EsiosClient.new_observations` is the file-free version.
 
 ```python
@@ -175,18 +194,18 @@ Every method of the CLI is a subcommand; run `uv run pyesios-client --help` (or
 |---|---|
 | `indicators [--text]` | list the indicator catalog (id and name) |
 | `search TEXT` | search the catalog by name |
-| `indicator ID [--start] [--end] [--time_trunc] [--geo_ids] [--out] [--tidy]` | fetch a time series |
-| `to-parquet PATH ID [--start] [--end] [--time_trunc] [--geo_ids] [--tidy]` | write a time series to Parquet |
-| `update-csv PATH ID [--start] [--end] [--time_trunc] [--geo_ids] [--tidy]` | create or incrementally update a CSV |
+| `indicator ID [--start] [--end] [--time_trunc] [--time_agg] [--geo_ids] [--out] [--tidy]` | fetch a time series |
+| `to-parquet PATH ID [--start] [--end] [--time_trunc] [--time_agg] [--geo_ids] [--tidy]` | write a time series to Parquet |
+| `update-csv PATH ID [--start] [--end] [--time_trunc] [--time_agg] [--geo_ids] [--tidy]` | create or incrementally update a CSV |
 | `archive ID DAY [--out] [--locale]` | download one day's archive file (no token) |
 | `raw PATH [--params]` | GET any path and print the JSON |
 
 ```bash
 uv run pyesios-client search restricciones
 uv run pyesios-client archive 34 2026-09-01   # I90DIA zip into outputs/
-uv run pyesios-client indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month
+uv run pyesios-client indicator 884 --start 2024-01-01 --end 2024-12-31 --time_trunc month --time_agg average
 uv run pyesios-client indicator 44 --start 2024-01-01 --end 2024-01-31 --time_trunc day --out pvp.csv
-uv run pyesios-client indicator 884 --start 2024 --end 2024 --time_trunc month --tidy --out r.parquet
+uv run pyesios-client indicator 884 --start 2024 --end 2024 --time_trunc month --time_agg average --tidy --out r.parquet
 uv run pyesios-client update-csv pvp.csv 44 --start 2024-01-01 --end 2024-12-31 --time_trunc day
 ```
 
