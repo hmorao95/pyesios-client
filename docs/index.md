@@ -15,7 +15,13 @@ from pyesios import EsiosClient
 
 client = EsiosClient()  # token from ESIOS_TOKEN
 client.search("restricciones")[["id", "name"]]
-client.indicator(884, start="2021-01-01", end="2025-12-31", time_trunc="month")
+client.indicator(
+    884,
+    start="2021-01-01",
+    end="2025-12-31",
+    time_trunc="month",
+    time_agg="average",
+)
 ```
 
 ```{toctree}

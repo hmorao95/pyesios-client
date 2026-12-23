@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- `EsiosClient.indicator` takes `time_agg` (`"sum"` or `"average"`): how ESIOS
+  combines the values in one `time_trunc` period. The `indicator`, `to-parquet`
+  and `update-csv` commands take `--time_agg`, and `to_parquet`,
+  `new_observations` and `update_csv` pass it on. It is sent only when given, so
+  existing calls send the same request as before.
+
+  ESIOS documents `sum` as its default, so a price fetched at a `time_trunc`
+  coarser than its own step without `time_agg` is the sum of the prices, not
+  their average. The README's monthly example for indicator 884 (€/MWh) had
+  this problem and now asks for `time_agg="average"`. If you have files made
+  that way, delete them and fetch them again with `time_agg="average"`.
+
 ### Changed
 
 - `update_csv` runs on wrapkit's shared update, `update_frame`, instead of this

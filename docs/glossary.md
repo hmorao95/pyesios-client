@@ -12,6 +12,10 @@ time_trunc
   The resolution ESIOS aggregates an indicator to: `hour`, `day`, `month` or
   `year`.
 
+time_agg
+  How ESIOS combines the values in one `time_trunc` period: `sum` (its
+  documented default) or `average`, the one to ask for with prices.
+
 geo id
   A numeric geography code; an indicator's values can be filtered to one or more
   with `geo_ids` (e.g. `8741`, peninsular Spain).

@@ -6,6 +6,7 @@ import logging  # For the log levels caught by caplog
 import re  # For matching the logged lines
 import ssl  # For a certificate failure
 import urllib.parse  # For reading the sent query strings
+from typing import TYPE_CHECKING  # For imports needed only by the type checker
 
 import pandas as pd  # For comparing frames
 import pytest  # For fixtures, parametrize and raises checks
@@ -28,6 +29,9 @@ from pyesios import (
     EsiosHTTPError,  # For the HTTP error
 )
 from pyesios import client as esios_client  # For the module's rate limit
+
+if TYPE_CHECKING:
+    from pathlib import Path  # For the temporary file paths
 
 # --------------------------------------------------------------------------- #
 # Client
@@ -156,6 +160,20 @@ def test_indicator_geo_ids_and_raw_dict(monkeypatch: pytest.MonkeyPatch) -> None
     assert "locale=en" in url
     client.indicator(44, geo_ids=8741, time_trunc=None)
     assert "time_trunc" not in fake.urls[1]
+
+
+def test_time_agg_is_sent_only_when_given(tmp_path: Path) -> None:
+    """This function checks that ``time_agg`` reaches the query as given, and is absent by default."""
+    fake = install(INDICATOR_PAYLOAD)
+    client = EsiosClient(token="dummy", throttle=0)
+    client.indicator(884, time_trunc="month")
+    assert "time_agg" not in fake.urls[-1]
+    client.indicator(884, time_trunc="month", time_agg="average")
+    assert "time_trunc=month&time_agg=average" in fake.urls[-1]
+    client.indicator(44, time_agg="sum")
+    assert "time_agg=sum" in fake.urls[-1]
+    client.update_csv(tmp_path / "cost.csv", 884, time_agg="average")
+    assert "time_agg=average" in fake.urls[-1]
 
 
 def test_search_returns_catalog(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -18,8 +18,15 @@ client = EsiosClient()  # token read from ESIOS_TOKEN
 # 1) Find indicator ids by name.
 print(client.search("restricciones")[["id", "name"]].head())
 
-# 2) Day-ahead technical-restriction cost component (EUR/MWh), monthly.
-cost = client.indicator(884, start="2021-01-01", end="2025-12-31", time_trunc="month")
+# 2) Day-ahead technical-restriction cost component (EUR/MWh), monthly
+#    averages (without time_agg ESIOS documents a sum).
+cost = client.indicator(
+    884,
+    start="2021-01-01",
+    end="2025-12-31",
+    time_trunc="month",
+    time_agg="average",
+)
 print(cost[["datetime", "value"]].head())
 
 # 3) The "gas gap": combined-cycle base programme (PBF, id 9) minus the

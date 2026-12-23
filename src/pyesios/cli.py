@@ -201,6 +201,7 @@ class _Cli:
         start: str | None = None,
         end: str | None = None,
         time_trunc: str = "hour",
+        time_agg: str | None = None,
         geo_ids: int | list[int] | None = None,
         out: str | None = None,
         tidy: bool = False,
@@ -216,6 +217,9 @@ class _Cli:
             end (str | None): End date, inclusive; a bare year, quarter or
                 month means its last day.
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
+            time_agg (str | None): ``sum`` or ``average``: how the values in
+                one ``time_trunc`` period are combined. ESIOS documents ``sum``
+                as its default; use ``average`` for prices.
             geo_ids (int | list[int] | None): A geo id or a list of them, e.g.
                 ``8741`` for peninsular Spain.
             out (str | None): Write here instead of printing; a ``.json`` suffix
@@ -231,6 +235,7 @@ class _Cli:
             start=_date_arg(start, end=False),
             end=_date_arg(end, end=True),
             time_trunc=time_trunc,
+            time_agg=time_agg,
             geo_ids=geo_ids,
             tidy=tidy,
         )
@@ -257,6 +262,7 @@ class _Cli:
         start: str | None = None,
         end: str | None = None,
         time_trunc: str = "hour",
+        time_agg: str | None = None,
         geo_ids: int | list[int] | None = None,
         tidy: bool = False,
     ) -> str:
@@ -272,6 +278,9 @@ class _Cli:
             end (str | None): End date, inclusive (a year, quarter or month
                 covers the whole period).
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
+            time_agg (str | None): ``sum`` or ``average``: how the values in
+                one ``time_trunc`` period are combined. ESIOS documents ``sum``
+                as its default; use ``average`` for prices.
             geo_ids (int | list[int] | None): A geo id or a list of them.
             tidy (bool): Write the tidy columns.
 
@@ -284,6 +293,7 @@ class _Cli:
             start=_date_arg(start, end=False),
             end=_date_arg(end, end=True),
             time_trunc=time_trunc,
+            time_agg=time_agg,
             geo_ids=geo_ids,
             tidy=tidy,
         )
@@ -297,6 +307,7 @@ class _Cli:
         start: str | None = None,
         end: str | None = None,
         time_trunc: str = "hour",
+        time_agg: str | None = None,
         geo_ids: int | list[int] | None = None,
         tidy: bool = False,
     ) -> str:
@@ -312,6 +323,9 @@ class _Cli:
             end (str | None): End date, inclusive (a year, quarter or month
                 covers the whole period).
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
+            time_agg (str | None): ``sum`` or ``average``: how the values in
+                one ``time_trunc`` period are combined. ESIOS documents ``sum``
+                as its default; use ``average`` for prices.
             geo_ids (int | list[int] | None): A geo id or a list of them.
             tidy (bool): Use the tidy columns.
 
@@ -325,6 +339,7 @@ class _Cli:
             start=_date_arg(start, end=False),
             end=_date_arg(end, end=True),
             time_trunc=time_trunc,
+            time_agg=time_agg,
             geo_ids=geo_ids,
             tidy=tidy,
         )
