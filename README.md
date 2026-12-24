@@ -395,7 +395,7 @@ Tests mock the HTTP layer, so they need neither a token nor network access.
 
 If you use this package, please cite it (see [CITATION.cff](CITATION.cff)):
 
-> Morão, H. (2026). *pyesios-client* (version 0.4.0). https://github.com/hmorao95/pyesios-client
+> Morão, H. (2026). *pyesios-client* (version 0.5.0). https://github.com/hmorao95/pyesios-client
 
 ## Data and terms
 
