@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-24
+
 ### Added
 
 - `EsiosClient.indicator` takes `time_agg` (`"sum"` or `"average"`): how ESIOS
@@ -453,7 +455,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and network errors, and a throttle between requests.
 - `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
 
-[Unreleased]: https://github.com/hmorao95/pyesios-client/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/hmorao95/pyesios-client/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/hmorao95/pyesios-client/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hmorao95/pyesios-client/compare/v0.3.5...v0.4.0
 [0.3.5]: https://github.com/hmorao95/pyesios-client/compare/v0.3.4...v0.3.5
 [0.3.4]: https://github.com/hmorao95/pyesios-client/compare/v0.3.3...v0.3.4
