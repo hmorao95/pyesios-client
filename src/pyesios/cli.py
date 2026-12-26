@@ -355,16 +355,18 @@ class _Cli:
         Args:
             archive_id (int): Numeric ESIOS archive id, e.g. ``34``.
             day (str): The day, ``YYYY-MM-DD``.
-            out (str | None): Destination file or existing folder; a bare file
-                name goes to ``outputs/``. By default the file is written into
-                ``outputs/`` under the name ESIOS gives it.
+            out (str | None): Destination file or folder. A folder is one that
+                exists, or a name that ends in a slash (``raw/``); any other
+                bare name is a file in ``outputs/``. By default the file is
+                written into ``outputs/``. In a folder it keeps the name ESIOS
+                gives it.
             locale (str): ``es`` (default) or ``en``.
 
         Returns:
             str: A status line naming the file written.
         """
         if out:
-            target = self._resolve_out(out)
+            target = out if Path(out).is_dir() else self._resolve_out(out)
         else:
             Path(_OUTPUTS).mkdir(parents=True, exist_ok=True)
             target = _OUTPUTS

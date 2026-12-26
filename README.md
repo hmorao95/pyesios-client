@@ -148,7 +148,8 @@ token**. Archive `34` is I90DIA: unit-level programmes and redispatch, with the
 restriction type of each technical-constraint redispatch (for example `SOT`,
 transmission overvoltage, and `COT`, voltage control), published 90 days after
 the day. `archive` returns the file's bytes; `save_archive` writes it to a file,
-or into an existing folder under the name ESIOS gives it.
+or into a folder under the name ESIOS gives it. A folder is one that exists, or a
+name that ends in a slash, which is created if needed.
 
 ```python
 from pyesios import EsiosClient, EsiosNoFileError

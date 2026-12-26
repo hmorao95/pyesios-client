@@ -16,7 +16,7 @@ import calendar  # For the last day of a month
 import dataclasses  # For copying the retry policy with new settings
 import json  # For decoding the JSON answers
 import math  # For the uncapped retry wait
-import os  # For the ESIOS_TOKEN environment variable
+import os  # For the ESIOS_TOKEN variable and the path separator
 import re  # For the year, quarter and month patterns
 import urllib.parse  # For checking the base URL's scheme and host
 from datetime import (
@@ -976,10 +976,13 @@ class EsiosClient(BaseClient):
         This method downloads one day's archive file and writes it to disk.
 
         Args:
-            path (str | Path): Destination file, or an existing folder, in which
-                case the file keeps the name ESIOS gives it (for example
-                ``34-I90DIA-2026-09-01T23-59-59Z+00-00.zip``). Missing parent
-                folders of a file path are created.
+            path (str | Path): Destination file or folder. In a folder the file
+                keeps the name ESIOS gives it (for example
+                ``34-I90DIA-2026-09-01T23-59-59Z+00-00.zip``). A folder is one
+                that exists, or text that ends in a slash (``"raw/"``), which
+                is created if needed. ``Path("raw/")`` has lost its slash, so
+                it is a folder only if ``raw`` exists. Missing parent folders
+                of a file path are created.
             archive_id (int | str): Numeric ESIOS archive id, e.g. ``34``.
             day (str | date): The day, ``YYYY-MM-DD`` or a date.
             locale (str): ``"es"`` (default) or ``"en"``.
@@ -989,7 +992,7 @@ class EsiosClient(BaseClient):
         """
         resp = self._archive_response(archive_id, day, locale)
         target = Path(path)
-        if target.is_dir():
+        if target.is_dir() or str(path).endswith(("/", os.sep)):
             name = _attachment_name(resp.headers.get("Content-Disposition"))
             target /= name or f"archive-{archive_id}-{_archive_day(day)}"
         target.parent.mkdir(parents=True, exist_ok=True)

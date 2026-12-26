@@ -2,6 +2,7 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import os  # For the separator of this system
 import sys  # For patching argv
 from datetime import UTC, date, datetime  # For the day forms an archive accepts
 from pathlib import Path  # For the written file paths
@@ -117,6 +118,27 @@ def test_save_archive_into_a_folder_keeps_the_served_name(tmp_path: Path) -> Non
     assert written.read_bytes() == ZIP_BYTES
 
 
+@pytest.mark.parametrize("slash", ["/", os.sep])
+def test_save_archive_creates_a_folder_that_ends_in_a_slash(
+    tmp_path: Path, slash: str
+) -> None:
+    """This function checks that days saved to a folder that is not there yet do not overwrite each other."""
+    folder = f"{tmp_path / 'data' / 'raw'}{slash}"
+    client = EsiosClient()
+    install({"message": "No values for specified archive"})
+    with pytest.raises(EsiosNoFileError):
+        client.save_archive(folder, 34, "2026-08-31")
+    # A day without a file leaves no empty folder.
+    assert not (tmp_path / "data").exists()
+    for day in ("2026-09-01", "2026-09-02"):
+        install(_zip(f"34-I90DIA-{day}.zip"))
+        client.save_archive(folder, 34, day)
+    assert sorted(path.name for path in Path(folder).iterdir()) == [
+        "34-I90DIA-2026-09-01.zip",
+        "34-I90DIA-2026-09-02.zip",
+    ]
+
+
 def test_save_archive_to_a_file_creates_parents(tmp_path: Path) -> None:
     """This function checks that a file target is written as named, its missing folders created."""
     install(_zip())
@@ -162,6 +184,16 @@ def test_cli_archive(cli: esios_cli._Cli, tmp_path: Path) -> None:
         fire.Fire(cli, command=["archive", "34", "2026-09-01", "--out", "day.zip"])
         == f"Wrote {Path('outputs') / 'day.zip'}"
     )
+
+
+def test_cli_archive_into_a_folder(cli: esios_cli._Cli, tmp_path: Path) -> None:
+    """This function checks that --out takes a folder: one that exists by its name, any other with a slash."""
+    install(_zip())
+    (tmp_path / "raw").mkdir()
+    for out in ("raw", "new/"):
+        status = fire.Fire(cli, command=["archive", "34", "2026-09-01", "--out", out])
+        assert status == f"Wrote {Path(out) / ZIP_NAME}"
+        assert (tmp_path / out / ZIP_NAME).read_bytes() == ZIP_BYTES
 
 
 def test_main_reports_a_missing_archive_day(

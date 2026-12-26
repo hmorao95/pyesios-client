@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   that you averaged. The documentation also said that leaving out `geo_ids` gives the
   national series: it gives every area of the indicator, so a sum over all rows
   counts each period several times.
+- `save_archive("raw/", ...)`, the README's example, wrote a file called `raw` when
+  there was no such folder, and each further day replaced it. A name that ends in a
+  slash is now a folder and is created. The command `archive --out raw` wrote to
+  `outputs/raw` although a folder `raw` was there; it now writes into the folder.
+  Days saved to a missing folder have to be downloaded again, except the last.
 - A start or end written `YYYYMMDD` is read as that day, and as an end covers all of
   it. It was sent as it stood.
 - **Files to fetch again**, because of the faults above (every version up to 0.5.0):
