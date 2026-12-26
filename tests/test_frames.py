@@ -16,7 +16,10 @@ from fakes import (
     hourly_payload,  # For hourly indicator answers
     install,  # For serving canned answers
 )
-from pyesios import EsiosClient  # For the client fixture hint
+from pyesios import (
+    EsiosClient,  # For the client fixture hint
+    _frames,  # For making its writes fail  # ruff: ignore[import-private-name] - no public name for them
+)
 from pyesios._frames import finish_tidy  # For the tidy helper under test  # ruff: ignore[import-private-name] - tests exercise the helper directly
 
 
@@ -348,7 +351,7 @@ def test_update_csv_refuses_another_indicator(
     assert json.loads(note.read_text("utf-8")) == {"indicator_id": "9"}
     before = path.read_bytes()
     fake = install(hourly_payload(7.0, 8.0))
-    message = r"x\.csv holds indicator 9 and not 44\. .*use another file"
+    message = r"x\.csv holds indicator 9 and not 44\. .*, delete x\.csv\.indicator"
     with pytest.raises(ValueError, match=message):
         esios.update_csv(path, 44)
     with pytest.raises(ValueError, match=message):
@@ -360,6 +363,33 @@ def test_update_csv_refuses_another_indicator(
     # A new file at the same place may hold another one.
     path.unlink()
     assert len(esios.update_csv(path, 44)) == 4
+    assert json.loads(note.read_text("utf-8")) == {"indicator_id": "44"}
+
+
+def test_a_failed_first_write_leaves_no_file_without_its_note(
+    monkeypatch: pytest.MonkeyPatch, esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that the note is there before the file, and binds nobody without it."""
+    path = tmp_path / "new" / "x.csv"
+    install(hourly_payload(1.0))
+
+    def fail(*_args: object, **_kwargs: object) -> None:
+        """This function stands in for a write that fails."""
+        msg = "disk full"
+        raise OSError(msg)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_text", fail)
+        with pytest.raises(OSError, match="disk full"):
+            esios.update_csv(path, 9)
+        assert not path.exists()
+    with monkeypatch.context() as patch:
+        patch.setattr(_frames, "update_frame", fail)
+        with pytest.raises(OSError, match="disk full"):
+            esios.update_csv(path, 9)
+    note = path.with_name("x.csv.indicator.json")
+    assert note.exists()
+    assert len(esios.update_csv(path, 44)) == 2
     assert json.loads(note.read_text("utf-8")) == {"indicator_id": "44"}
 
 

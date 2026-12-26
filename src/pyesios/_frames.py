@@ -365,7 +365,7 @@ def check_indicator(
     Raises:
         ValueError: If the extract holds another indicator.
     """
-    name = "The existing extract"
+    name, hint = "The existing extract", ""
     if isinstance(existing, pd.DataFrame):
         held = existing.attrs.get("indicator_id")
     else:
@@ -373,14 +373,16 @@ def check_indicator(
         if not path.exists() or path.stat().st_size == 0:
             return
         name = str(path)
-        held = _noted_indicator(path.with_name(path.name + _NOTE_SUFFIX))
+        note = path.with_name(path.name + _NOTE_SUFFIX)
+        held = _noted_indicator(note)
+        hint = f" If this CSV replaced another one there, delete {note.name}."
     if held is None or str(held) == str(indicator_id):
         return
     msg = (
         f"{name} holds indicator {held} and not {indicator_id}. Its rows do not name "
         "the indicator, so an update would mix the two: use another file, or delete "
         "this one and fetch the full period again. A file made with tidy=True can "
-        "hold several indicators."
+        f"hold several indicators.{hint}"
     )
     raise ValueError(msg)
 
@@ -393,7 +395,7 @@ def _note_indicator(path: Path, fresh: pd.DataFrame, *, created: bool) -> None:
     earlier file at that path is removed.
 
     Args:
-        path (Path): The CSV, already updated.
+        path (Path): The CSV: about to be created, or already updated.
         fresh (pd.DataFrame): The freshly fetched frame, with ``indicator_id``
             in its ``attrs``.
         created (bool): Whether the CSV is new; an older one without a note is
@@ -416,6 +418,7 @@ def _note_indicator(path: Path, fresh: pd.DataFrame, *, created: bool) -> None:
             indicator_id,
         )
     text = json.dumps({"indicator_id": indicator_id}, indent=2) + "\n"
+    note.parent.mkdir(parents=True, exist_ok=True)
     note.write_text(text, encoding="utf-8", newline="\n")
 
 
@@ -678,6 +681,11 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
     dates = [k for k in keys if pd.api.types.is_datetime64_any_dtype(fresh[k])]
     order = [k for k in keys if k != "date"] + (["date"] if "date" in keys else [])
     values = _value_columns(fresh)
+    created = not path.exists() or path.stat().st_size == 0
+    if created:
+        # Before the file: a note without a file does nothing, while a file without
+        # a note is taken for whatever indicator is asked for next.
+        _note_indicator(path, fresh, created=True)
     result = update_frame(
         path,
         fresh,
@@ -699,7 +707,8 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
             path,
             result.rows,
         )
-    _note_indicator(path, fresh, created=result.created)
+    if not created:
+        _note_indicator(path, fresh, created=False)
     return result.changes
 
 
