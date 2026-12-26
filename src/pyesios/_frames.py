@@ -9,7 +9,9 @@ column order and dtypes and the Parquet writer come from ``wrapkit``, shared by
 the wrappers so their files can be combined. The timestamp handling and the
 comparison behind :func:`new_rows` stay here: the default shape is keyed on a
 tz-aware ``datetime`` compared in UTC, keys are typed from the fresh frame and
-a shape mismatch is a clear error. :func:`update_csv_file` hands the update to
+a shape mismatch is a clear error. So does :func:`check_periods`, which refuses a
+stored file with rows that a whole day, month or year would not replace.
+:func:`update_csv_file` hands the update to
 wrapkit's ``update_frame``, which compares timestamp keys in UTC too, refuses a
 file with other columns and writes it with the same bytes on every run.
 """
@@ -108,11 +110,18 @@ def write_parquet(frame: pd.DataFrame, path: str | Path) -> Path:
     return written
 
 
-#: ``time_trunc`` values whose periods are calendar days or longer. Their
-#: timestamps are local midnights, so the tidy ``date`` keeps the local
-#: calendar date instead of converting to UTC (which would shift it to 23:00 or
-#: 22:00 of the day before).
-CALENDAR_TRUNCS = frozenset({"day", "month", "year"})
+#: ``time_trunc`` values whose periods are calendar days or longer, and their
+#: pandas frequency. Their timestamps are local times, so the tidy ``date`` keeps
+#: the local calendar date instead of converting to UTC (which would shift it to
+#: 23:00 or 22:00 of the day before).
+CALENDAR_TRUNCS = {"day": "D", "month": "M", "year": "Y"}
+
+#: Zone of ESIOS's days, months and years.
+ZONE = "Europe/Madrid"
+
+#: Columns that say when a value applies (``datetime_utc`` and ``tz_time``
+#: repeat the default shape's ``datetime``).
+_TIME_COLUMNS = frozenset({"date", "datetime", "datetime_utc", "tz_time"})
 
 #: Length of ``YYYY-MM-DDTHH:MM:SS``, the wall-clock part of an ISO timestamp.
 _WALL_CLOCK_LENGTH = 19
@@ -137,14 +146,30 @@ def _all_local_midnights(stamps: pd.Series) -> bool:
     return not present.empty and bool((times == "00:00:00").all())
 
 
+def _calendar_start(local: pd.Series, time_trunc: str) -> pd.Series:
+    """
+    This function returns the start of the day, month or year that holds each local time.
+
+    Args:
+        local (pd.Series): Tz-naive local times.
+        time_trunc (str): ``"day"``, ``"month"`` or ``"year"``.
+
+    Returns:
+        pd.Series: The first instant of each period; NaT stays NaT.
+    """
+    starts: pd.Series = local.dt.to_period(CALENDAR_TRUNCS[time_trunc]).dt.start_time
+    return starts
+
+
 def period_start(stamps: pd.Series, time_trunc: str | None) -> pd.Series:
     """
     This function turns the API's tz-aware ISO timestamps into the tidy, tz-naive ``date``.
 
     Sub-daily data (``hour``, ``fifteen_minutes``, ...) is converted to UTC and
-    the zone dropped. Daily, monthly and yearly data keeps the local wall-clock
-    period start (the offset is dropped without converting), so a month is
-    dated on its 1st. Without a ``time_trunc`` ESIOS answers at the
+    the zone dropped. Daily, monthly and yearly data gets the start of its local
+    calendar period (the offset is dropped without converting), so a month is
+    dated on its 1st: ESIOS's documentation dates a period at its first
+    value, which can be later. Without a ``time_trunc`` ESIOS answers at the
     indicator's own granularity, so the data decides: timestamps that are all
     local midnights are daily or longer periods and keep their local date;
     anything else is sub-daily and goes to UTC.
@@ -157,11 +182,11 @@ def period_start(stamps: pd.Series, time_trunc: str | None) -> pd.Series:
     Returns:
         pd.Series: ``datetime64[ns]`` period starts; invalid values are NaT.
     """
-    if time_trunc in CALENDAR_TRUNCS or (
-        not time_trunc and _all_local_midnights(stamps)
-    ):
+    calendar = time_trunc in CALENDAR_TRUNCS
+    if calendar or (not time_trunc and _all_local_midnights(stamps)):
         wall = stamps.astype(str).str.slice(0, _WALL_CLOCK_LENGTH)
-        return pd.to_datetime(wall, errors="coerce", format="%Y-%m-%dT%H:%M:%S")
+        local = pd.to_datetime(wall, errors="coerce", format="%Y-%m-%dT%H:%M:%S")
+        return _calendar_start(local, str(time_trunc)) if calendar else local
     utc = pd.to_datetime(stamps, utc=True, errors="coerce")
     return utc.dt.tz_localize(None)
 
@@ -253,6 +278,137 @@ def read_existing(
         c: str for c in key_columns(fresh) if c in header
     }
     return pd.read_csv(path, dtype=text_keys)
+
+
+def own_rows(existing: pd.DataFrame | str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
+    """
+    This function returns the stored rows of the series in ``fresh``.
+
+    Rows of other series (another indicator in a tidy file, say) are left out:
+    their time step and their last period are their own.
+
+    Args:
+        existing (pd.DataFrame | str | Path): The prior extract or a CSV path.
+        fresh (pd.DataFrame): The freshly fetched frame.
+
+    Returns:
+        pd.DataFrame: The rows; none when the extract holds no such series or
+        is of the other shape.
+    """
+    stored = read_existing(existing, fresh)
+    time = "date" if "date" in fresh.columns else "datetime"
+    series = [key for key in key_columns(fresh) if key not in _TIME_COLUMNS]
+    if fresh.empty or not {time, *series} <= set(stored.columns) & set(fresh.columns):
+        return stored.iloc[0:0]
+    if not series:
+        return stored
+    mine, theirs = (
+        pd.MultiIndex.from_frame(
+            pd.DataFrame({key: _key_text(frame[key], fresh[key]) for key in series})
+        )
+        for frame in (fresh, stored)
+    )
+    return stored[theirs.isin(mine)]
+
+
+def _local_times(frame: pd.DataFrame) -> pd.Series:
+    """
+    This function returns when each row applies, in Spanish local time.
+
+    Args:
+        frame (pd.DataFrame): Rows of either shape, fetched or read from CSV.
+
+    Returns:
+        pd.Series: The tidy shape's ``date`` as it is (it is local for days,
+        months and years), or the default shape's ``datetime`` without its
+        zone; invalid values are NaT.
+    """
+    if "date" in frame.columns:
+        return pd.to_datetime(frame["date"], errors="coerce", format="ISO8601")
+    stamps = pd.to_datetime(
+        frame["datetime"], utc=True, errors="coerce", format="ISO8601"
+    )
+    return stamps.dt.tz_convert(ZONE).dt.tz_localize(None)
+
+
+def last_time(stored: pd.DataFrame) -> pd.Timestamp | None:
+    """
+    This function returns the latest local time among stored daily, monthly or yearly rows.
+
+    Args:
+        stored (pd.DataFrame): Rows from :func:`own_rows`.
+
+    Returns:
+        pd.Timestamp | None: The time, or ``None`` without a valid one.
+    """
+    if stored.empty:
+        return None
+    latest = _local_times(stored).max()
+    return None if pd.isna(latest) else latest
+
+
+def check_periods(
+    existing: pd.DataFrame | str | Path,
+    stored: pd.DataFrame,
+    fresh: pd.DataFrame,
+    time_trunc: str,
+) -> None:
+    """
+    This function refuses a prior extract with rows that whole days, months or years would not replace.
+
+    A row is replaced by the fetched one with the same date. A month stored
+    from its 15th and dated there would therefore stay beside the whole month,
+    dated on the 1st. The daily or hourly rows of a file made with another
+    ``time_trunc`` would stay too.
+
+    Args:
+        existing (pd.DataFrame | str | Path): The prior extract or a CSV path,
+            for the message.
+        stored (pd.DataFrame): Its rows of the fetched series, from
+            :func:`own_rows`.
+        fresh (pd.DataFrame): The freshly fetched frame.
+        time_trunc (str): ``"day"``, ``"month"`` or ``"year"``.
+
+    Raises:
+        ValueError: If a period has rows of two dates, or a tidy date is not
+            the start of its period.
+    """
+    if stored.empty:
+        return
+    series = [key for key in key_columns(fresh) if key not in _TIME_COLUMNS]
+    held, got = (
+        pd.DataFrame(
+            {key: _key_text(rows[key], fresh[key]) for key in series}
+            | {
+                "_period": _calendar_start(_local_times(rows), time_trunc),
+                "_time": _local_times(rows),
+            }
+        ).drop_duplicates()
+        for rows in (stored, fresh)
+    )
+    times = pd.concat([held, got], ignore_index=True).drop_duplicates()
+    odd = times.duplicated([*series, "_period"], keep=False)
+    if "date" in fresh.columns:
+        odd |= times["_time"] != times["_period"]
+    # An unreadable date has no period, so it cannot be judged.
+    odd &= times["_period"].notna()
+    if not odd.any():
+        return
+    # The first such period, and its latest date: the one that is not its start.
+    first = times[odd].sort_values(["_period", "_time"])
+    period = first["_period"].iloc[0]
+    when = first.loc[first["_period"] == period, "_time"].max()
+    name = "The existing extract" if isinstance(existing, pd.DataFrame) else existing
+    msg = (
+        f"{name} holds a value dated {when:%Y-%m-%d %H:%M} for the {time_trunc} that "
+        f"starts on {period:%Y-%m-%d}, and it would stay beside the whole "
+        f"{time_trunc}. Version 0.5.0 and earlier stored such rows when start lay "
+        f"inside a {time_trunc}. A file made with another time_trunc has them too, "
+        f"and so has one that is not tidy when ESIOS adds values at the beginning of "
+        f"a stored {time_trunc}. Delete the file and fetch it again from its first "
+        "date, or use another file."
+    )
+    raise ValueError(msg)
 
 
 def select_new(

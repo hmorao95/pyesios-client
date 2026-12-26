@@ -38,9 +38,11 @@ and the file writers. Fix shared bugs there, release a new version, then raise
 the pin here. These stay in the wrapper because their behaviour differs: the
 retry rules and log lines (declared through BaseClient's hooks, see "HTTP"
 below), the inclusive start/end handling (`_fmt`,
-`_date_arg`), `period_start` (UTC for sub-daily data, local calendar start
+`_date_arg`), the widening to whole periods (`_whole_periods`), `period_start`
+(UTC for sub-daily data, local calendar start
 otherwise), the float-to-integer code fix in `finish_tidy`, the incremental
-helpers (tz-aware keys compared in UTC, typed keys, a shape-mismatch error)
+helpers (tz-aware keys compared in UTC, typed keys, a shape-mismatch error, and
+`check_periods`, which refuses a file with rows that whole periods would not replace)
 and the `--log-level` check (Fire may pass the level as an int).
 
 ## Setup
@@ -143,6 +145,14 @@ codespell back to the versions in `uv.lock` if it moved them past those.
   `allow_redirects=False` per hop), so the `x-api-key` header never reaches
   another host; keep it that way. `raw()` requires a path starting with `/`
   and checks that the URL keeps the origin.
+- **Dates**: start and end are inclusive periods, handled by `client._fmt` for
+  every path (library and CLI). ESIOS combines only the values between them, so
+  `update_csv` and `new_observations` widen the range to whole hours, days,
+  months or years (`client._whole_periods`), refuse days, months and years
+  without a start, and fetch the last stored day, month or year again when the
+  range begins after it (`EsiosClient._update_rows`); `indicator` sends the range
+  as given and logs a warning. Days, months and years are Spanish ones: test a
+  change with the two days on which the clock changes (23 and 25 hours).
 - **No cache**: the client keeps no disk cache of API answers (owner
   decision, 2026-12-05: provider terms restrict storing their content), so
   every call asks the API. Do not add one back; exports the user asks for

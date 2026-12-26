@@ -19,7 +19,12 @@ import math  # For the uncapped retry wait
 import os  # For the ESIOS_TOKEN environment variable
 import re  # For the year, quarter and month patterns
 import urllib.parse  # For checking the base URL's scheme and host
-from datetime import date  # For date arguments and archive days
+from datetime import (
+    UTC,  # For today's date
+    date,  # For date arguments and archive days
+    datetime,  # For the time of a start or end
+    time,  # For the first and last instant of a day
+)
 from pathlib import Path  # For archive files and the Parquet and CSV paths
 from typing import (
     TYPE_CHECKING,  # For imports needed only by the type checker
@@ -28,6 +33,7 @@ from typing import (
     overload,  # For the signatures that depend on as_dataframe
     override,  # For the BaseClient hooks this client replaces
 )
+from zoneinfo import ZoneInfo  # For the Spanish day of a time with an offset
 
 import pandas as pd  # For the returned data frames
 import requests  # For the session and the network errors retried
@@ -35,14 +41,19 @@ from wrapkit.client import BaseClient  # For the shared HTTP client base
 from wrapkit.http import RateLimit, RetryPolicy  # For the rate limit and retries
 from wrapkit.log import package_logger  # For the package logger
 
-from pyesios._frames import as_polars as as_polars_frame  # For the polars output
 from pyesios._frames import (
+    CALENDAR_TRUNCS,  # For the time steps of a day or longer
+    ZONE,  # For the zone of ESIOS's days
+    check_periods,  # For refusing a file with rows that would stay beside whole periods
     finish_tidy,  # For the tidy shape
+    last_time,  # For the last period stored
     new_rows,  # For the rows new_observations returns
+    own_rows,  # For the stored rows of the fetched series
     period_start,  # For the tidy ``date`` column
     update_csv_file,  # For update_csv
     write_parquet,  # For to_parquet
 )
+from pyesios._frames import as_polars as as_polars_frame  # For the polars output
 from pyesios.exceptions import (
     EsiosAuthError,  # For a missing or rejected token
     EsiosError,  # For network and request errors
@@ -124,8 +135,13 @@ _USER_AGENT = "pyesios-client (+https://github.com/hmorao95/pyesios-client)"
 _YEAR = re.compile(r"(\d{4})")
 _QUARTER = re.compile(r"(\d{4})-?[Qq]([1-4])")
 _MONTH = re.compile(r"(\d{4})-(0[1-9]|1[0-2])")
+# A day without dashes, accepted as a start or end.
+_BASIC_DAY = re.compile(r"(\d{4})(\d{2})(\d{2})")
 # An archive day; see ``_archive_day``.
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+# The last instant ``_fmt`` gives a day, and the last month of a year.
+_DAY_END = time(23, 59, 59)
+_DECEMBER = 12
 
 # The package logger. As a library it only emits records; its NullHandler keeps
 # them silent until an application (or the CLI, see ``cli._configure_logging``)
@@ -173,8 +189,8 @@ def _fmt(value: str | date, *, end_of_day: bool) -> str:
     end date covers the whole day. A year (``2005``), quarter (``2005-Q2`` or
     ``2005Q2``) or month (``2005-06``) covers the whole period: as a start it
     is the period's first instant, as an end its last (``2005-06`` ends at
-    ``2005-06-30T23:59:59``). Anything else (full ISO datetimes, odd strings)
-    passes through as text.
+    ``2005-06-30T23:59:59``). ``YYYYMMDD`` is read as ``YYYY-MM-DD``. Anything
+    else (full ISO datetimes, odd strings) passes through as text.
 
     Args:
         value (str | date): A date, datetime or date-like string.
@@ -187,11 +203,182 @@ def _fmt(value: str | date, *, end_of_day: bool) -> str:
     text = str(value)
     if "T" in text:
         return text
+    if match := _BASIC_DAY.fullmatch(text):
+        text = "-".join(match.groups())
     if bounds := _period_bounds(text):
         text = bounds[1] if end_of_day else bounds[0]
     if len(text) == _ISO_DATE_LENGTH:
         return text + ("T23:59:59" if end_of_day else "T00:00:00")
     return text
+
+
+def _today() -> date:
+    """
+    This function returns today's date.
+
+    Returns:
+        date: The date in UTC, at most two hours behind Spain's.
+    """
+    return datetime.now(UTC).date()
+
+
+def _local_time(text: str) -> datetime | None:
+    """
+    This function reads a formatted start or end as Spanish local time.
+
+    Args:
+        text (str): A start or end as :func:`_fmt` returns it. Without a UTC
+            offset it is local already.
+
+    Returns:
+        datetime | None: The tz-naive time, or ``None`` if ``text`` is not
+        ISO 8601.
+    """
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return moment
+    return moment.astimezone(ZoneInfo(ZONE)).replace(tzinfo=None)
+
+
+def _bounds(day: date, time_trunc: str) -> tuple[date, date]:
+    """
+    This function returns the first and last day of the period that holds ``day``.
+
+    Args:
+        day (date): Any day.
+        time_trunc (str): ``"day"``, ``"month"`` or ``"year"``.
+
+    Returns:
+        tuple[date, date]: The first and the last day.
+    """
+    if time_trunc == "month":
+        last = calendar.monthrange(day.year, day.month)[1]
+        return day.replace(day=1), day.replace(day=last)
+    if time_trunc == "year":
+        return day.replace(month=1, day=1), day.replace(month=_DECEMBER, day=31)
+    return day, day
+
+
+def _whole_hour(text: str, *, end: bool) -> str:
+    """
+    This function moves a start back to the beginning of its hour, or an end on to its last second.
+
+    Args:
+        text (str): A start or end as :func:`_fmt` returns it.
+        end (bool): Whether it is an end.
+
+    Returns:
+        str: The new time, or ``text`` itself if it cuts no hour or is not
+        ISO 8601.
+    """
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    edge = (
+        moment.replace(minute=59, second=59)
+        if end
+        else moment.replace(minute=0, second=0, microsecond=0)
+    )
+    return text if edge == moment else edge.isoformat()
+
+
+def _whole_periods(
+    start: str | date | None, end: str | date | None, time_trunc: str
+) -> tuple[str | None, str | None]:
+    """
+    This function widens a range so that it cuts no hour, day, month or year.
+
+    ESIOS combines only the values between the two dates, so a month asked for
+    from its 15th comes back as half a month. The start moves back to the
+    first instant of its period and the end on to the last, or to the end of
+    today while that period is still open.
+
+    Args:
+        start (str | date | None): The start asked for, as
+            :meth:`EsiosClient.indicator` takes it.
+        end (str | date | None): The (inclusive) end asked for; ``None`` is
+            left to ESIOS.
+        time_trunc (str): ``"hour"``, ``"day"``, ``"month"`` or ``"year"``.
+
+    Returns:
+        tuple[str | None, str | None]: The start and end to send.
+
+    Raises:
+        ValueError: If days, months or years are asked for without a start, or
+            with a start or end that is not ISO 8601: whether it cuts a period
+            cannot be told.
+    """
+    first = None if start is None else _fmt(start, end_of_day=False)
+    last = None if end is None else _fmt(end, end_of_day=True)
+    if time_trunc not in CALENDAR_TRUNCS:
+        return (
+            None if first is None else _whole_hour(first, end=False),
+            None if last is None else _whole_hour(last, end=True),
+        )
+    if first is None:
+        msg = (
+            f"time_trunc={time_trunc!r} needs start here: without it ESIOS chooses "
+            f"the range, and a {time_trunc} that it covers only in part would be "
+            f"stored as a whole one. Pass a day in the first {time_trunc} to fetch."
+        )
+        raise ValueError(msg)
+    opens = _local_time(first)
+    closes = None if last is None else _local_time(last)
+    if opens is None or (last is not None and closes is None):
+        name, value = ("start", start) if opens is None else ("end", end)
+        msg = (
+            f"{name} must be YYYY-MM-DD, an ISO datetime, or a year, quarter or "
+            f"month such as 2024, 2024-Q2 or 2024-06, got {str(value)!r}"
+        )
+        raise ValueError(msg)
+    first = f"{_bounds(opens.date(), time_trunc)[0]}T00:00:00"
+    if closes is not None:
+        day = closes.date()
+        whole = min(_bounds(day, time_trunc)[1], max(day, _today()))
+        last = f"{whole}T{_DAY_END}"
+    return first, last
+
+
+def _warn_partial(
+    start: str | date | None, end: str | date | None, time_trunc: str | None
+) -> None:
+    """
+    This function logs a warning when a range cuts its first or last day, month or year.
+
+    A last period that is not over yet is left out: it is partial whatever the
+    end.
+
+    Args:
+        start (str | date | None): The start asked for.
+        end (str | date | None): The (inclusive) end asked for.
+        time_trunc (str | None): The granularity asked for; nothing is logged
+            for one finer than a day.
+    """
+    if time_trunc not in CALENDAR_TRUNCS:
+        return
+    opens = None if start is None else _local_time(_fmt(start, end_of_day=False))
+    closes = None if end is None else _local_time(_fmt(end, end_of_day=True))
+    cut = []
+    if opens is not None:
+        whole = datetime.combine(_bounds(opens.date(), time_trunc)[0], time.min)
+        if opens != whole:
+            cut.append(f"the first starts at {opens:%Y-%m-%d %H:%M}")
+    if closes is not None:
+        final = _bounds(closes.date(), time_trunc)[1]
+        whole = datetime.combine(final, _DAY_END.replace(second=0))
+        if closes < whole and final < _today():
+            cut.append(f"the last ends at {closes:%Y-%m-%d %H:%M}")
+    if cut:
+        _log.warning(
+            "ESIOS combines only the values between start and end, so not every %s "
+            "is whole: %s",
+            time_trunc,
+            ", ".join(cut),
+        )
 
 
 def _clean_token(token: str | None) -> str | None:
@@ -962,6 +1149,13 @@ class EsiosClient(BaseClient):
         are all local midnights are read as calendar periods, others as
         sub-daily.
 
+        ESIOS combines only the values between ``start`` and ``end``: with
+        ``time_trunc="month"`` a start of 15 June gives the value of 15 to 30
+        June. The range is sent as given, with a warning in the log when it
+        cuts its first or last day, month or year; the period that is still
+        running is partial in any case. :meth:`update_csv` and
+        :meth:`new_observations` ask for whole periods instead.
+
         Args:
             indicator_id (int | str): Numeric ESIOS indicator id (e.g. ``884``
                 for the day-ahead technical-restriction cost, ``9``/``44`` for
@@ -1000,6 +1194,7 @@ class EsiosClient(BaseClient):
         if (tidy or as_polars) and not as_dataframe:
             msg = "tidy and as_polars need as_dataframe=True"
             raise ValueError(msg)
+        _warn_partial(start, end, time_trunc)
         params: dict[str, Any] = {}
         if start is not None:
             params["start_date"] = _fmt(start, end_of_day=False)
@@ -1060,6 +1255,53 @@ class EsiosClient(BaseClient):
             raise TypeError(msg)
         return frame
 
+    def _update_rows(
+        self,
+        existing: pd.DataFrame | str | Path,
+        indicator_id: int | str,
+        *,
+        start: str | date | None = None,
+        end: str | date | None = None,
+        **kwargs: Any,
+    ) -> pd.DataFrame:
+        """
+        This method fetches the rows to compare with a prior extract: whole periods only.
+
+        The range is widened by :func:`_whole_periods`. If a range of days,
+        months or years begins after the last one stored for the same series,
+        that one is fetched as well: it may have been stored before it was
+        over.
+
+        Args:
+            existing (pd.DataFrame | str | Path): The prior extract or a CSV
+                path.
+            indicator_id (int | str): Numeric ESIOS indicator id.
+            start (str | date | None): The start, as in :meth:`indicator`.
+            end (str | date | None): The end, inclusive, as in
+                :meth:`indicator`.
+            **kwargs (Any): Forwarded to :meth:`indicator`.
+
+        Returns:
+            pd.DataFrame: The fetched rows.
+        """
+        step = kwargs.get("time_trunc", "hour")
+        if step != "hour" and step not in CALENDAR_TRUNCS:
+            # The indicator's own granularity, or a finer step: nothing to widen.
+            return self._frame(indicator_id, start=start, end=end, **kwargs)
+        first, last = _whole_periods(start, end, step)
+        fresh = self._frame(indicator_id, start=first, end=last, **kwargs)
+        if step == "hour":
+            return fresh
+        stored = own_rows(existing, fresh)
+        latest = last_time(stored)
+        if latest is not None and latest.isoformat() < str(first):
+            first, last = _whole_periods(latest, latest, step)
+            more = self._frame(indicator_id, start=first, end=last, **kwargs)
+            if not more.empty:
+                fresh = pd.concat([more, fresh], ignore_index=True)
+        check_periods(existing, stored, fresh, step)
+        return fresh
+
     def to_parquet(
         self, path: str | Path, indicator_id: int | str, **kwargs: Any
     ) -> Path:
@@ -1092,7 +1334,8 @@ class EsiosClient(BaseClient):
         (default or ``tidy=True``). Rows are matched on every column except
         ``value`` and ``unit`` (timestamps compared in UTC, other keys as
         text); with ``include_revisions`` rows whose value changed are returned
-        too. This is the file-free building block of :meth:`update_csv`.
+        too. This is the file-free building block of :meth:`update_csv`: it
+        asks for whole periods as that does, and refuses the same extracts.
 
         Args:
             existing (pd.DataFrame | str | Path): The prior extract or a CSV
@@ -1104,7 +1347,7 @@ class EsiosClient(BaseClient):
         Returns:
             pd.DataFrame: The new (and revised) rows; empty when up to date.
         """
-        fresh = self._frame(indicator_id, **kwargs)
+        fresh = self._update_rows(existing, indicator_id, **kwargs)
         return new_rows(existing, fresh, include_revisions=include_revisions)
 
     def update_csv(
@@ -1118,6 +1361,17 @@ class EsiosClient(BaseClient):
         overwrite revised values, append new rows and keep stored rows outside
         the fetched range. If nothing changed the file is left untouched.
 
+        ESIOS combines only the values between the two dates, so the range is
+        widened to whole periods: the start moves back to the beginning of its
+        hour, day, month or year and the end on to the last instant, or to the
+        end of today while the period is open. If a range of days, months or
+        years begins after the last one stored, that one is fetched again too,
+        since it may have been stored before it was over. These three need
+        ``start``: without it ESIOS chooses the range. A file with rows that a
+        whole period would not replace raises ``ValueError``: one that version
+        0.5.0 or earlier updated from inside a period, or one made with another
+        ``time_trunc``.
+
         Args:
             path (str | Path): The CSV to create or update in place.
             indicator_id (int | str): Numeric ESIOS indicator id.
@@ -1128,7 +1382,7 @@ class EsiosClient(BaseClient):
             pd.DataFrame: The new and revised rows (all rows on the first run);
             empty when the file was already up to date.
         """
-        return update_csv_file(path, self._frame(indicator_id, **kwargs))
+        return update_csv_file(path, self._update_rows(path, indicator_id, **kwargs))
 
 
 def _unit(ind: dict[str, Any]) -> str | None:

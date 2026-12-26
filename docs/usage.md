@@ -34,6 +34,13 @@ and ESIOS documents `sum` as its default. A sum suits energy (MWh) but not
 prices: pass `time_agg="average"` whenever `time_trunc` is coarser than a price's
 own step. That includes the default `time_trunc="hour"` for quarter-hourly prices.
 
+ESIOS combines only the values between `start` and `end`. With
+`time_trunc="month"`, `start="2024-06-15"` gives the value of 15 to 30 June.
+`indicator` and `to_parquet` send the range as given and log a warning when it
+cuts the first or last day, month or year. `update_csv` and `new_observations`
+ask for whole periods instead (see [Incremental updates](#incremental-updates)).
+The period that is still running is partial in either case.
+
 `indicator(...)` accepts `start`, `end` (`"YYYY-MM-DD"` or ISO), `time_trunc`
 (`"hour" | "day" | "month" | "year"`), `time_agg` and `geo_ids`. The `datetime` column is
 parsed to UTC, and a bare end date is padded so it covers the whole day. Pass
@@ -105,7 +112,9 @@ tidy = client.indicator(
 ESIOS timestamps carry a UTC offset. For sub-daily data (`hour`, ...) `date` is
 the period start converted to **UTC, then tz-naive**. For `day`, `month` and
 `year` it is the local (Spanish) calendar period start, so a month is dated on
-its 1st rather than 23:00 UTC the day before. With `time_trunc=None` (the
+its 1st rather than 23:00 UTC the day before, also when its first value is later.
+The default shape keeps the `datetime` ESIOS gives, which in the examples of its
+documentation is that of the first value. With `time_trunc=None` (the
 indicator's own granularity) timestamps that are all local midnights are dated
 the same way; others count as sub-daily. The dimension columns are strings
 (codes: `"884"`, `"8741"`), `value` is float64 and `unit` is the indicator's
@@ -130,6 +139,16 @@ run: a file of the other shape raises `wrapkit.incremental.SchemaChangeError`.
 Use the same `time_trunc` and `time_agg` too: the file does not record them, so
 another setting would mix sums and averages.
 {py:meth}`~pyesios.EsiosClient.new_observations` is the file-free version.
+
+Whole periods are stored, whatever `start` and `end` fall on: the start moves back
+to the beginning of its hour, day, month or year, and the end on to the last
+instant of its own, or to the end of today while the period is open. If a range of
+days, months or years begins after the last one stored, that one is fetched again
+in a second request, because it may have been stored before it was over. These
+three need `start`, since ESIOS chooses the range without it: leaving it out raises
+`ValueError`. So does a file with rows that a whole period would not replace, such
+as one that version 0.5.0 or earlier updated from the middle of a month, or one
+made with another `time_trunc`: delete it and fetch it again.
 
 ```python
 client.update_csv("pvp.csv", 44, start="2024-01-01", end="2024-12-31")

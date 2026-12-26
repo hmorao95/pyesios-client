@@ -7,6 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- `update_csv` spoiled a stored day, month or year when a later run began or ended
+  inside it, for example with a start 45 days back and `time_trunc="month"`: ESIOS
+  combines only the values between the two dates. The part of the month was stored
+  in a second row, or replaced the whole month, without a message, and
+  `new_observations` reported it as new. Both now ask for whole periods: the start
+  moves back to the beginning of its hour, day, month or year and the end on to the
+  last instant, or to the end of today while the period is open. If the range begins
+  after the last day, month or year stored, that one is fetched again in a second
+  request, so it does not stay partial.
+- With `time_trunc` `day`, `month` or `year`, `update_csv` and `new_observations`
+  raise `ValueError` without a `start`: ESIOS then chooses the range, which need not
+  cover whole periods.
+- `indicator` and `to_parquet` still send the range as given, and now log a warning
+  when it cuts the first or last day, month or year.
+- In the tidy shape a day, month or year is dated on its start, as documented. It had
+  the time of its first value, so a month asked for from the 15th was dated on the
+  15th, and two indicators for the same months could have different dates.
+- A start or end written `YYYYMMDD` is read as that day, and as an end covers all of
+  it. It was sent as it stood.
+- **Files to fetch again**, because of the faults above (every version up to 0.5.0):
+  - **CSVs updated with `time_trunc` `day`, `month` or `year` and a start or end
+    inside such a period.** Look for two rows in one month (or day, or year), or for
+    one that is too low. An update now raises `ValueError` for a file with two rows
+    in one period, or with a tidy date that is not the start of its period: delete it
+    and fetch it again. A partial value that is dated on the start of its period
+    cannot be told from a whole one: run one update whose `start` lies on or before
+    the first doubtful period, which puts it right. Files updated with the same start
+    on every run, or with a start on the 1st of a month (for days: with dates that
+    have no time of day), have whole periods except perhaps the first one stored and
+    the one that was open.
+  - **Tidy files made with these steps from inside a period**: their first date is
+    not the start of its period. Fetch them again from the beginning of it.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added
