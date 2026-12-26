@@ -286,6 +286,22 @@ def test_cli_tidy_parquet_and_update(
 
 
 @pytest.mark.parametrize(
+    "text", ["precio, demanda", "Demanda, previsión", "1e3", "[a, b]", "2024"]
+)
+@pytest.mark.parametrize("command", [["search"], ["indicators", "--text"]])
+def test_main_sends_the_search_text_as_typed(
+    monkeypatch: pytest.MonkeyPatch, command: list[str], text: str
+) -> None:
+    """This function checks that Fire does not read a list or a number into the text of a search."""
+    monkeypatch.setenv("ESIOS_TOKEN", "dummy")
+    fake = install(CATALOG_PAYLOAD)
+    monkeypatch.setattr(sys, "argv", ["pyesios", *command, text])
+    esios_cli.main()
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(fake.urls[0]).query)
+    assert query["text"] == [text]
+
+
+@pytest.mark.parametrize(
     "command",
     [
         ["indicator", "884"],

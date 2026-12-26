@@ -16,9 +16,11 @@ import calendar  # For the last day of a month
 import dataclasses  # For copying the retry policy with new settings
 import json  # For decoding the JSON answers
 import math  # For the uncapped retry wait
+import numbers  # For telling an integer id of any type
 import os  # For the ESIOS_TOKEN variable and the path separator
 import re  # For the year, quarter and month patterns
 import urllib.parse  # For checking the base URL's scheme and host
+from collections.abc import Iterable  # For telling a collection of areas from one id
 from datetime import (
     UTC,  # For today's date
     date,  # For date arguments and archive days
@@ -64,8 +66,6 @@ from pyesios.exceptions import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable  # For the geo_ids hint
-
     import polars as pl  # For the polars return type
     from wrapkit.http import GiveUpEvent, RetryEvent  # For the retry hook events
 
@@ -383,6 +383,36 @@ def _warn_partial(
         )
 
 
+def _areas(
+    geo_ids: int | str | Iterable[int | str],
+) -> int | str | list[int | str]:
+    """
+    This function returns the areas to ask for, any collection of them as a list.
+
+    A generator can be read only once, and ``urlencode`` repeats a parameter
+    only for values that have a length.
+
+    Args:
+        geo_ids (int | str | Iterable[int | str]): The areas as given.
+
+    Returns:
+        int | str | list[int | str]: The one id, or the list of ids.
+
+    Raises:
+        ValueError: If no area is named; ESIOS would answer with all of them.
+    """
+    if isinstance(geo_ids, str) or not isinstance(geo_ids, Iterable):
+        areas: int | str | list[int | str] = geo_ids
+        empty = not str(geo_ids).strip()
+    else:
+        areas = list(geo_ids)
+        empty = not areas
+    if empty:
+        msg = "geo_ids is empty; leave it out for every area of the indicator"
+        raise ValueError(msg)
+    return areas
+
+
 def _clean_token(token: str | None) -> str | None:
     """
     This function strips a token's surrounding whitespace and refuses control characters.
@@ -658,9 +688,10 @@ class EsiosClient(BaseClient):
             dict[str, str]: The headers ESIOS expects.
 
         Raises:
-            EsiosAuthError: If no token was given or found in the environment.
+            EsiosAuthError: If no token was given or found in the environment,
+                and the answers do not come from a wrapkit snapshot.
         """
-        if not self._api_key:
+        if not self._api_key and not self._replaying:
             msg = (
                 "No ESIOS token. Pass token=... or set the ESIOS_TOKEN "
                 "environment variable (request a free personal token at "
@@ -1197,7 +1228,7 @@ class EsiosClient(BaseClient):
 
         Raises:
             ValueError: If ``tidy`` or ``as_polars`` is combined with
-                ``as_dataframe=False``.
+                ``as_dataframe=False``, or ``geo_ids`` is empty.
         """
         if (tidy or as_polars) and not as_dataframe:
             msg = "tidy and as_polars need as_dataframe=True"
@@ -1213,9 +1244,7 @@ class EsiosClient(BaseClient):
         if time_agg is not None:
             params["time_agg"] = time_agg
         if geo_ids is not None:
-            params["geo_ids[]"] = (
-                list(geo_ids) if isinstance(geo_ids, (list, tuple, set)) else geo_ids
-            )
+            params["geo_ids[]"] = _areas(geo_ids)
         params.update(extra)
 
         path = f"/indicators/{indicator_id}"
@@ -1235,7 +1264,12 @@ class EsiosClient(BaseClient):
                 frame["datetime"] = pd.to_datetime(
                     frame["datetime"], utc=True, errors="coerce"
                 )
-        frame.attrs["indicator_id"] = indicator_id
+        # A NumPy integer cannot be written to Parquet with the attrs.
+        frame.attrs["indicator_id"] = (
+            int(indicator_id)
+            if isinstance(indicator_id, numbers.Integral)
+            else indicator_id
+        )
         frame.attrs["name"] = ind.get("name")
         frame.attrs["magnitud"] = _quantity(ind)
         return as_polars_frame(frame) if as_polars else frame
@@ -1294,6 +1328,9 @@ class EsiosClient(BaseClient):
         """
         if not kwargs.get("tidy"):
             check_indicator(existing, indicator_id)
+        if kwargs.get("geo_ids") is not None:
+            # Read a generator once: there may be two requests.
+            kwargs["geo_ids"] = _areas(kwargs["geo_ids"])
         step = kwargs.get("time_trunc", "hour")
         if step != "hour" and step not in CALENDAR_TRUNCS:
             # The indicator's own granularity, or a finer step: nothing to widen.

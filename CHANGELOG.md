@@ -54,6 +54,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   second row beside the old one: `geo_ids`, the areas that contributed, counted as
   part of the row's key. It now revises the stored value. A file with two values for
   one period raises `ValueError`: delete it and fetch it again.
+- `geo_ids` given as a generator or a `map` was sent as its description
+  (`<generator object ...>`). Any collection is now sent as a list. An empty one, or
+  blank text, returned every area of the indicator; it now raises `ValueError`.
+- An indicator id taken from a DataFrame (`indicators()["id"].iloc[0]`), a NumPy
+  integer, stopped `to_parquet` with a `TypeError`.
+- The commands `search` and `indicators --text` read text with a comma as a list and
+  `1e3` as a number. They now send it as typed.
+- A `wrapkit` snapshot can be replayed without a token. Recording one still needs it.
 - A start or end written `YYYYMMDD` is read as that day, and as an end covers all of
   it. It was sent as it stood.
 - **Files to fetch again**, because of the faults above (every version up to 0.5.0):

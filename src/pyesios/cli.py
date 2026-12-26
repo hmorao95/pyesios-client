@@ -17,7 +17,11 @@ import sys  # For the standard streams and the exit code
 from pathlib import Path  # For the default archive folder and the log file path
 from typing import TYPE_CHECKING, Any  # For type-only imports and the params hint
 
-from wrapkit.cli import resolve_out, run  # For the outputs folder and running Fire
+from wrapkit.cli import (
+    resolve_out,  # For the outputs folder
+    run,  # For running Fire
+    set_parse_fns,  # For arguments that Fire must not interpret
+)
 from wrapkit.io import write_frame  # For writing CSV, JSON and Parquet output
 from wrapkit.log import LOG_LEVELS, configure_logging  # For the CLI's log setup
 
@@ -403,8 +407,10 @@ def main() -> None:
     argument) prints a one-line ``Error: ...`` and exits with code 1; the
     traceback still goes to the log (shown with ``--log-level DEBUG`` and
     always written to ``--log-file``). A bare ``--tidy`` is pinned to ``True``,
-    so it works anywhere on the command line.
+    so it works anywhere on the command line. The text of a search is passed on
+    as typed; Fire would read a list into ``"precio, demanda"``.
     """
+    set_parse_fns(_Cli, {"text": str})
     run(
         _Cli,
         name="pyesios",
