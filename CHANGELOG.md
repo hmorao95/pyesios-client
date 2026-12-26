@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-26
+
 ### Fixed
 
 - `update_csv` spoiled a stored day, month or year when a later run began or ended
@@ -542,7 +544,8 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   and network errors, and a throttle between requests.
 - `EsiosError`, `EsiosAuthError` and `EsiosHTTPError` exceptions.
 
-[Unreleased]: https://github.com/hmorao95/pyesios-client/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/hmorao95/pyesios-client/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/hmorao95/pyesios-client/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/hmorao95/pyesios-client/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/hmorao95/pyesios-client/compare/v0.3.5...v0.4.0
 [0.3.5]: https://github.com/hmorao95/pyesios-client/compare/v0.3.4...v0.3.5
