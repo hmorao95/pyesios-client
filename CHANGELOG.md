@@ -7,6 +7,93 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Fixed
+
+- `update_csv` spoiled a stored day, month or year when a later run began or ended
+  inside it, for example with a start 45 days back and `time_trunc="month"`: ESIOS
+  combines only the values between the two dates. The part of the month was stored
+  in a second row, or replaced the whole month, without a message, and
+  `new_observations` reported it as new. Both now ask for whole periods: the start
+  moves back to the beginning of its hour, day, month or year and the end on to the
+  last instant, or to the end of today while the period is open. If the range begins
+  after the last day, month or year stored, that one is fetched again in a second
+  request, so it does not stay partial.
+- With `time_trunc` `day`, `month` or `year` and no `start`, `update_csv` and
+  `new_observations` left the range to ESIOS, which need not cover whole periods. They
+  now go on from the last day, month or year stored, to the end of today unless `end`
+  is given. When the file has no row of the indicator, or of an area in `geo_ids`, they
+  raise `ValueError`: a first run needs a `start`.
+- `indicator` and `to_parquet` still send the range as given, and now log a warning
+  when it cuts the first or last day, month or year.
+- In the tidy shape a day, month or year is dated on its start, as documented. It had
+  the time of its first value, so a month asked for from the 15th was dated on the
+  15th, and two indicators for the same months could have different dates.
+- `unit` in the tidy shape held the quantity, such as `Precio`, since ESIOS's
+  `magnitud` was taken for a unit. ESIOS's answer has no unit, so `unit` is now
+  missing, and the quantity is in the frame's `attrs["magnitud"]`. The next
+  `update_csv` of a tidy file empties the unit of the rows of its indicator; these
+  do not count as changed rows. Fetch tidy Parquet files again.
+- The example for the spot price (indicator 600) asked for the area 8741, which that
+  indicator does not have, and left out `time_agg="average"`, which quarter-hourly
+  prices need. It now asks for Spain, 3. If you copied it with another area, check
+  that you averaged. The documentation also said that leaving out `geo_ids` gives the
+  national series: it gives every area of the indicator, so a sum over all rows
+  counts each period several times.
+- `save_archive("raw/", ...)`, the README's example, wrote a file called `raw` when
+  there was no such folder, and each further day replaced it. A name that ends in a
+  slash is now a folder and is created. The command `archive --out raw` wrote to
+  `outputs/raw` although a folder `raw` was there; it now writes into the folder.
+  Days saved to a missing folder have to be downloaded again, except the last.
+- `update_csv` overwrote or mixed the rows of a file when it was called for another
+  indicator, since the rows of the default shape do not name it. The indicator is now
+  noted beside the CSV, in `<file>.indicator.json`, and another one raises
+  `ValueError` before anything is fetched. A file without the note, from version
+  0.5.0 or earlier, still updates: it is taken for the indicator asked for, with a
+  warning. If one was ever updated for two indicators, delete it and fetch it again:
+  nothing in it shows which rows belong to which. `new_observations` refuses a file of
+  another indicator too, and a DataFrame that `indicator` returned for another one.
+  Tidy files are not affected.
+- With `geo_agg`, a period whose value gained an area after it had been stored got a
+  second row beside the old one: `geo_ids`, the areas that contributed, counted as
+  part of the row's key. It now revises the stored value. A file with two values for
+  one period raises `ValueError`: delete it and fetch it again.
+- `geo_ids` given as a generator or a `map` was sent as its description
+  (`<generator object ...>`). Any collection is now sent as a list. An empty one, or
+  blank text, returned every area of the indicator; it now raises `ValueError`.
+- An indicator id taken from a DataFrame (`indicators()["id"].iloc[0]`), a NumPy
+  integer, stopped `to_parquet` with a `TypeError`.
+- The commands `search` and `indicators --text` read text with a comma as a list and
+  `1e3` as a number. They now send it as typed.
+- A `wrapkit` snapshot can be replayed without a token. Recording one still needs it.
+- A start or end written `YYYYMMDD` is read as that day, and as an end covers all of
+  it. It was sent as it stood.
+- **Files to fetch again**, because of the faults above (every version up to 0.5.0):
+  - **CSVs updated with `time_trunc` `day`, `month` or `year` and a start or end
+    inside such a period, or without a start.** Look for two rows in one month (or
+    day, or year), or for one that is too low. An update now raises `ValueError` for a
+    file with two rows in one period, or with a tidy date that is not the start of its
+    period: delete it and fetch it again. A partial value that is dated on the start
+    of its period cannot be told from a whole one: run one update whose `start` lies
+    on or before the first doubtful period, which puts it right. Files updated with
+    the same start on every run have whole periods except perhaps the first and the
+    last one. So have files updated from the 1st of a month (for days: with dates that
+    have no time of day), except also for any that was stored before it was over and
+    that no later run covered.
+  - **Tidy files made with these steps from inside a period**: their first date is
+    not the start of its period. Fetch them again from the beginning of it.
+  - **CSVs with `time_trunc="hour"`** of a series with values every quarter of an
+    hour, if a start or end lay inside an hour, as `datetime.now()` does: that hour
+    can be partial, or have a second row that is not on the hour. These are not
+    detected. Delete the file and fetch it again.
+  - Named above: tidy Parquet files (a word such as `Precio` in `unit`), files updated
+    for two indicators or holding two values for one period, and archive days saved to
+    a folder that did not exist.
+
+### Changed
+
+- The lock file for development moves to wrapkit 0.11.8. The supported range is
+  unchanged.
+
 ## [0.5.0] - 2026-12-24
 
 ### Added

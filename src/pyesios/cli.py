@@ -17,7 +17,11 @@ import sys  # For the standard streams and the exit code
 from pathlib import Path  # For the default archive folder and the log file path
 from typing import TYPE_CHECKING, Any  # For type-only imports and the params hint
 
-from wrapkit.cli import resolve_out, run  # For the outputs folder and running Fire
+from wrapkit.cli import (
+    resolve_out,  # For the outputs folder
+    run,  # For running Fire
+    set_parse_fns,  # For arguments that Fire must not interpret
+)
 from wrapkit.io import write_frame  # For writing CSV, JSON and Parquet output
 from wrapkit.log import LOG_LEVELS, configure_logging  # For the CLI's log setup
 
@@ -220,8 +224,9 @@ class _Cli:
             time_agg (str | None): ``sum`` or ``average``: how the values in
                 one ``time_trunc`` period are combined. ESIOS documents ``sum``
                 as its default; use ``average`` for prices.
-            geo_ids (int | list[int] | None): A geo id or a list of them, e.g.
-                ``8741`` for peninsular Spain.
+            geo_ids (int | list[int] | None): One of the indicator's geo ids or
+                a list of them, e.g. ``8741`` for peninsular Spain in ``1001``;
+                every area without it.
             out (str | None): Write here instead of printing; a ``.json`` suffix
                 writes JSON records, ``.parquet`` Parquet, anything else CSV.
             tidy (bool): Use the tidy columns ``date``, ``indicator_id``,
@@ -319,7 +324,8 @@ class _Cli:
                 ``outputs/``.
             indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
             start (str | None): Start date, ``YYYY-MM-DD``, ISO datetime, year,
-                quarter or month.
+                quarter or month. Without it days, months and years go on from
+                the last one stored.
             end (str | None): End date, inclusive (a year, quarter or month
                 covers the whole period).
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.
@@ -354,16 +360,18 @@ class _Cli:
         Args:
             archive_id (int): Numeric ESIOS archive id, e.g. ``34``.
             day (str): The day, ``YYYY-MM-DD``.
-            out (str | None): Destination file or existing folder; a bare file
-                name goes to ``outputs/``. By default the file is written into
-                ``outputs/`` under the name ESIOS gives it.
+            out (str | None): Destination file or folder. A folder is one that
+                exists, or a name that ends in a slash (``raw/``); any other
+                bare name is a file in ``outputs/``. By default the file is
+                written into ``outputs/``. In a folder it keeps the name ESIOS
+                gives it.
             locale (str): ``es`` (default) or ``en``.
 
         Returns:
             str: A status line naming the file written.
         """
         if out:
-            target = self._resolve_out(out)
+            target = out if Path(out).is_dir() else self._resolve_out(out)
         else:
             Path(_OUTPUTS).mkdir(parents=True, exist_ok=True)
             target = _OUTPUTS
@@ -400,8 +408,10 @@ def main() -> None:
     argument) prints a one-line ``Error: ...`` and exits with code 1; the
     traceback still goes to the log (shown with ``--log-level DEBUG`` and
     always written to ``--log-file``). A bare ``--tidy`` is pinned to ``True``,
-    so it works anywhere on the command line.
+    so it works anywhere on the command line. The text of a search is passed on
+    as typed; Fire would read a list into ``"precio, demanda"``.
     """
+    set_parse_fns(_Cli, {"text": str})
     run(
         _Cli,
         name="pyesios",

@@ -18,11 +18,13 @@ time_agg
 
 geo id
   A numeric geography code; an indicator's values can be filtered to one or more
-  with `geo_ids` (e.g. `8741`, peninsular Spain).
+  with `geo_ids`. Each indicator has its own: `8741` is the peninsular system in the
+  PVPC tariff (1001), and `3` is Spain in the spot price (600).
 
 magnitud
-  The indicator's unit as ESIOS reports it (e.g. `€/MWh`); it becomes the
-  `unit` column of the tidy shape.
+  What an indicator measures, in Spanish (e.g. `Precio`). It is not a unit, and
+  ESIOS's answers have none: it is kept in the frame's `attrs`, and the `unit`
+  column of the tidy shape is empty.
 
 token
   The free personal ESIOS API key, read from `ESIOS_TOKEN` or passed as

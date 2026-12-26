@@ -22,17 +22,36 @@ cost = client.indicator(
     time_agg="average",
 )
 
-# Filter to peninsular Spain (geo id 8741), hourly
+# The day-ahead spot price in Spain (geo id 3 of this indicator), hourly averages
 df = client.indicator(
-    600, start="2025-01-01", end="2025-01-31", time_trunc="hour", geo_ids=8741
+    600,
+    start="2025-01-01",
+    end="2025-01-31",
+    time_trunc="hour",
+    time_agg="average",
+    geo_ids=3,
 )
 ```
+
+An indicator has its own areas, so look at the `geo_id` and `geo_name` columns of a
+short answer before you filter with `geo_ids`. The spot price (600) is given by
+country and has no `8741`, the id of the peninsular system in other indicators.
+Without `geo_ids` every area comes back, one row per period and area, and not a
+national series: five systems for the PVPC tariff (1001), six countries for the spot
+price. Choose one before you add up or average the rows.
 
 ESIOS combines the values that fall in one `time_trunc` period as `time_agg`
 says: `"sum"` or `"average"`. The client sends `time_agg` only when you give it,
 and ESIOS documents `sum` as its default. A sum suits energy (MWh) but not
 prices: pass `time_agg="average"` whenever `time_trunc` is coarser than a price's
 own step. That includes the default `time_trunc="hour"` for quarter-hourly prices.
+
+ESIOS combines only the values between `start` and `end`. With
+`time_trunc="month"`, `start="2024-06-15"` gives the value of 15 to 30 June.
+`indicator` and `to_parquet` send the range as given and log a warning when it
+cuts the first or last day, month or year. `update_csv` and `new_observations`
+ask for whole periods instead (see [Incremental updates](#incremental-updates)).
+The period that is still running is partial in either case.
 
 `indicator(...)` accepts `start`, `end` (`"YYYY-MM-DD"` or ISO), `time_trunc`
 (`"hour" | "day" | "month" | "year"`), `time_agg` and `geo_ids`. The `datetime` column is
@@ -61,7 +80,8 @@ token**. Archive `34` is I90DIA: unit-level programmes and redispatch, with the
 restriction type of each technical-constraint redispatch (for example `SOT`,
 transmission overvoltage, and `COT`, voltage control), published 90 days after
 the day. `archive` returns the file's bytes; `save_archive` writes it to a file,
-or into an existing folder under the name ESIOS gives it.
+or into a folder under the name ESIOS gives it. A folder is one that exists, or a
+name that ends in a slash, which is created if needed.
 
 ```python
 from pyesios import EsiosClient, EsiosNoFileError
@@ -105,11 +125,14 @@ tidy = client.indicator(
 ESIOS timestamps carry a UTC offset. For sub-daily data (`hour`, ...) `date` is
 the period start converted to **UTC, then tz-naive**. For `day`, `month` and
 `year` it is the local (Spanish) calendar period start, so a month is dated on
-its 1st rather than 23:00 UTC the day before. With `time_trunc=None` (the
+its 1st rather than 23:00 UTC the day before, also when its first value is later.
+The default shape keeps the `datetime` ESIOS gives, which in the examples of its
+documentation is that of the first value. With `time_trunc=None` (the
 indicator's own granularity) timestamps that are all local midnights are dated
 the same way; others count as sub-daily. The dimension columns are strings
-(codes: `"884"`, `"8741"`), `value` is float64 and `unit` is the indicator's
-`magnitud` (e.g. `€/MWh`), `<NA>` when ESIOS gives none.
+(codes: `"884"`, `"8741"`), `value` is float64 and `unit` is
+`<NA>`: ESIOS names the quantity in Spanish (`magnitud`, such as `Precio`) and gives
+no unit. The quantity is in `tidy.attrs["magnitud"]`.
 
 ## Polars
 
@@ -128,8 +151,34 @@ changed. The update is wrapkit's `update_frame`, so the file is sorted by the
 key and has the same bytes on every run. Use the same `tidy` setting on every
 run: a file of the other shape raises `wrapkit.incremental.SchemaChangeError`.
 Use the same `time_trunc` and `time_agg` too: the file does not record them, so
-another setting would mix sums and averages.
+another setting would mix months and days, or sums and averages.
 {py:meth}`~pyesios.EsiosClient.new_observations` is the file-free version.
+
+Whole periods are stored, whatever `start` and `end` fall on: the start moves back
+to the beginning of its hour, day, month or year, and the end on to the last
+instant of its own, or to the end of today while the period is open. If a range of
+days, months or years begins after the last one stored, that one is fetched again
+in a second request, because it may have been stored before it was over. An hour is
+not: where values come every quarter of an hour, begin the next range no later than
+the last hour stored.
+
+Without `start`, an update by day, month or year goes on from the last one stored, to
+the end of today unless you give `end`. Give a `start` to fetch older values again
+that ESIOS may have revised. The first run needs one too, and so does an area in
+`geo_ids` that the file does not hold: ESIOS would choose the range, so leaving
+`start` out then raises `ValueError`.
+
+A file with rows that a whole period would not replace also raises `ValueError`, such
+as one that version 0.5.0 or earlier updated from the middle of a month, or one of
+hours that is updated by month: delete it and fetch it again. The reverse, days added
+to a file of months, is not noticed.
+
+The rows of the default shape do not name the indicator, so such a file holds one.
+It is noted beside the CSV, in `<file>.indicator.json`, and an update for another
+indicator raises `ValueError`. Keep the two together when you move, rename or commit
+the CSV: a file without its note, such as one from version 0.5.0 or earlier, is taken
+for the indicator asked for, with a warning in the log. A tidy file can hold several
+indicators and has no note.
 
 ```python
 client.update_csv("pvp.csv", 44, start="2024-01-01", end="2024-12-31")

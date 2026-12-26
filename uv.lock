@@ -1767,7 +1767,7 @@ wheels = [
 
 [[package]]
 name = "wrapkit"
-version = "0.11.0"
+version = "0.11.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "colorlog" },
@@ -1778,7 +1778,7 @@ dependencies = [
     { name = "pyarrow" },
     { name = "requests" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7e/6e/7d8c8a36676fdfbb0b36d9a049abc3ecb4b331cf1cc0b425b0715483e597/wrapkit-0.11.0.tar.gz", hash = "sha256:03c0c231c35b9e19dfff631f9915dc34af11098434e8e85b8489acff2b92b574", size = 491340, upload-time = "2026-12-19T20:09:36.221Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e1/fc/e1223de932c9df01371b311ac6f9100588fd55954ed70ac12bbac3397539/wrapkit-0.11.8.tar.gz", hash = "sha256:d22d4bf6100a3bae34378b5a1058ed5419364e8a11e2f366a567b2d30b5ba46a", size = 524523, upload-time = "2026-12-24T13:07:07.903Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/bd/0c/63cdf643e02fc79dc286b76b05fd252b49deb1217b3a5eb4ae0080591cac/wrapkit-0.11.0-py3-none-any.whl", hash = "sha256:384b000813177ffda03b4e76919c2bcc1730418c8fe3f3edc36adf39065e2c1e", size = 216181, upload-time = "2026-12-19T20:09:35.213Z" },
+    { url = "https://files.pythonhosted.org/packages/0c/62/04184573deffcbc720538273c789cc93228f962a6f426a5af61e5edc62dc/wrapkit-0.11.8-py3-none-any.whl", hash = "sha256:c77d500dc45ed6a30dcd8966eaa7b71cb48693c64ebd93fcc4113ecb45d21ec5", size = 232091, upload-time = "2026-12-24T13:07:06.932Z" },
 ]

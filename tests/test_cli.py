@@ -272,7 +272,7 @@ def test_cli_tidy_parquet_and_update(
 ) -> None:
     """This function checks that --tidy, .parquet output, to-parquet and update-csv work through fire."""
     install(hourly_payload(1.0, 2.0))
-    assert "€/MWh" in fire.Fire(cli, command=["indicator", "44", "--tidy"])
+    assert "geo_name" in fire.Fire(cli, command=["indicator", "44", "--tidy"])
     fire.Fire(cli, command=["indicator", "44", "--out", "a.parquet"])
     assert len(pd.read_parquet(tmp_path / "outputs" / "a.parquet")) == 4
     status = fire.Fire(
@@ -283,6 +283,22 @@ def test_cli_tidy_parquet_and_update(
     command = ["update-csv", "u.csv", "44", "--tidy", "--time-trunc", "hour"]
     assert fire.Fire(cli, command=command).startswith("Wrote 4 new/revised rows")
     assert fire.Fire(cli, command=command).startswith("Wrote 0 new/revised rows")
+
+
+@pytest.mark.parametrize(
+    "text", ["precio, demanda", "Demanda, previsión", "1e3", "[a, b]", "2024"]
+)
+@pytest.mark.parametrize("command", [["search"], ["indicators", "--text"]])
+def test_main_sends_the_search_text_as_typed(
+    monkeypatch: pytest.MonkeyPatch, command: list[str], text: str
+) -> None:
+    """This function checks that Fire does not read a list or a number into the text of a search."""
+    monkeypatch.setenv("ESIOS_TOKEN", "dummy")
+    fake = install(CATALOG_PAYLOAD)
+    monkeypatch.setattr(sys, "argv", ["pyesios", *command, text])
+    esios_cli.main()
+    query = urllib.parse.parse_qs(urllib.parse.urlsplit(fake.urls[0]).query)
+    assert query["text"] == [text]
 
 
 @pytest.mark.parametrize(

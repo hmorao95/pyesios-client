@@ -19,6 +19,7 @@ from fakes import (
     INDICATOR_PAYLOAD,  # For the canned indicator
     REAL_WAIT,  # For restoring the real throttle wait
     Status,  # For HTTP error answers with headers
+    hourly_payload,  # For hourly indicator answers
     http_error,  # For plain HTTP error answers
     install,  # For serving canned answers
 )
@@ -31,6 +32,7 @@ from pyesios import (
 from pyesios import client as esios_client  # For the module's rate limit
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable  # For the collections of areas
     from pathlib import Path  # For the temporary file paths
 
 # --------------------------------------------------------------------------- #
@@ -43,6 +45,23 @@ def test_missing_token_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("ESIOS_TOKEN", raising=False)
     with pytest.raises(EsiosAuthError):
         EsiosClient().indicators()
+
+
+def test_a_snapshot_replays_without_a_token(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """This function checks that a token is needed to record a snapshot and not to replay it."""
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT_DIR", str(tmp_path / "snapshot"))
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT", "record")
+    install(INDICATOR_PAYLOAD)
+    recorded = EsiosClient(token="made-up-token").indicator(44)
+    monkeypatch.delenv("ESIOS_TOKEN", raising=False)
+    with pytest.raises(EsiosAuthError):
+        EsiosClient().indicator(44)
+    monkeypatch.setenv("WRAPKIT_SNAPSHOT", "replay")
+    fake = install(INDICATOR_PAYLOAD)
+    pd.testing.assert_frame_equal(EsiosClient().indicator(44), recorded)
+    assert not fake.requests
 
 
 def test_token_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -147,6 +166,59 @@ def test_indicator_parses_dataframe(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "start_date=2024-01-01T00%3A00%3A00" in url
     assert "end_date=2024-01-01T23%3A59%3A59" in url
     assert fake.requests[0].headers["x-api-key"] == "dummy"
+
+
+@pytest.mark.parametrize(
+    "geo_ids",
+    [
+        (geo_id for geo_id in (8741, 8742)),
+        map(int, ("8741", "8742")),
+        {8741: "Península", 8742: "Canarias"}.keys(),
+        pd.Series([8741, 8742]),
+        pd.Index([8741, 8742]).to_numpy(),
+        ("8741", "8742"),
+    ],
+    ids=["generator", "map", "keys", "Series", "array", "tuple"],
+)
+def test_indicator_geo_ids_from_any_iterable(
+    esios: EsiosClient, tmp_path: Path, geo_ids: Iterable[int | str]
+) -> None:
+    """This function checks that a collection of areas is sent as a list, also in a second request."""
+    january = {"datetime": "2024-01-01T00:00:00.000+01:00", "value": 1.5}
+    fake = install({"indicator": {"values": [january]}})
+    # The file ends in January, so an update from February asks for that month too.
+    path = tmp_path / "x.csv"
+    esios.update_csv(path, 44, start="2024-01", time_trunc="month")
+    esios.update_csv(path, 44, start="2024-02", time_trunc="month", geo_ids=geo_ids)
+    assert len(fake.urls) == 3
+    for url in fake.urls[1:]:
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+        assert query["geo_ids[]"] == ["8741", "8742"]
+
+
+@pytest.mark.parametrize("geo_ids", [[], (), set(), pd.Series([], dtype=int), "", " "])
+def test_indicator_refuses_an_empty_selection(
+    esios: EsiosClient, geo_ids: Iterable[int]
+) -> None:
+    """This function checks that no area is not taken for every area, before any request."""
+    fake = install(INDICATOR_PAYLOAD)
+    with pytest.raises(ValueError, match="geo_ids is empty"):
+        esios.indicator(44, geo_ids=geo_ids)
+    assert not fake.requests
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_an_id_from_the_catalog_works_with_parquet(
+    esios: EsiosClient, tmp_path: Path, *, tidy: bool
+) -> None:
+    """This function checks that a NumPy integer, as a DataFrame of indicators gives it, can be stored."""
+    install(CATALOG_PAYLOAD)
+    indicator_id = esios.indicators()["id"].to_numpy()[0]
+    install(hourly_payload(1.0))
+    path = esios.to_parquet(tmp_path / "x.parquet", indicator_id, tidy=tidy)
+    assert len(pd.read_parquet(path)) == 2
+    kept = esios.indicator(indicator_id, tidy=tidy).attrs["indicator_id"]
+    assert type(kept) is int
 
 
 def test_indicator_geo_ids_and_raw_dict(monkeypatch: pytest.MonkeyPatch) -> None:
