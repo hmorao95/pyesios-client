@@ -1369,7 +1369,8 @@ class EsiosClient(BaseClient):
         This method incrementally updates a CSV of indicator values.
 
         The first run writes the full extract. Later runs read the file, fetch
-        again, upsert on the row key (every column but ``value``/``unit``),
+        again, upsert on the row key (every column but ``value``/``unit`` and
+        the contributing ``geo_ids`` of a ``geo_agg`` request),
         overwrite revised values, append new rows and keep stored rows outside
         the fetched range. If nothing changed the file is left untouched.
 

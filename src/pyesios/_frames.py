@@ -202,7 +202,10 @@ def key_columns(frame: pd.DataFrame) -> list[str]:
 
     In the default shape that is the timestamp column; in the tidy shape it is
     ``date`` plus the dimension columns (``date`` is the only time column there,
-    so it has to be part of the key).
+    so it has to be part of the key). ``geo_ids`` lists the areas added up under
+    ``geo_agg``. An area that reports late changes the list and the value
+    together, so the list is part of the key only where nothing else tells the
+    rows apart (the groups of ``geo_trunc``).
 
     Args:
         frame (pd.DataFrame): A fetched frame.
@@ -210,7 +213,11 @@ def key_columns(frame: pd.DataFrame) -> list[str]:
     Returns:
         list[str]: The key columns, in frame order.
     """
-    return [c for c in frame.columns if c not in VALUE_COLUMNS and c != "unit"]
+    keys = [c for c in frame.columns if c not in VALUE_COLUMNS and c != "unit"]
+    others = [c for c in keys if c != "geo_ids"]
+    if others != keys and not frame.duplicated(others).any():
+        return others
+    return keys
 
 
 def _value_columns(frame: pd.DataFrame) -> list[str]:
@@ -282,6 +289,40 @@ def read_existing(
         c: str for c in key_columns(fresh) if c in header
     }
     return pd.read_csv(path, dtype=text_keys)
+
+
+def _check_areas(existing: pd.DataFrame | str | Path, fresh: pd.DataFrame) -> None:
+    """
+    This function refuses a prior extract that holds two values for one period and other areas.
+
+    Version 0.5.0 and earlier took the contributing areas (``geo_ids``) for a
+    part of the key, so a value to which another area was added later stood
+    beside the old one.
+
+    Args:
+        existing (pd.DataFrame | str | Path): The prior extract or a CSV path.
+        fresh (pd.DataFrame): The freshly fetched frame.
+
+    Raises:
+        ValueError: If two rows differ only in their value and areas.
+    """
+    keys = key_columns(fresh)
+    if "geo_ids" not in fresh.columns or "geo_ids" in keys:
+        return
+    stored = read_existing(existing, fresh)
+    if not set(keys) <= set(stored.columns):
+        return
+    held = pd.DataFrame({key: _key_text(stored[key], fresh[key]) for key in keys})
+    twice = held[held.duplicated()]
+    if twice.empty:
+        return
+    name = "The existing extract" if isinstance(existing, pd.DataFrame) else existing
+    msg = (
+        f"{name} holds two values for {twice['datetime'].iloc[0]} (UTC): version 0.5.0 "
+        "and earlier kept the old one when another area was added to it (geo_ids). "
+        "Delete the file and fetch it again from its first date, or use another file."
+    )
+    raise ValueError(msg)
 
 
 def _noted_indicator(note: Path) -> str | None:
@@ -583,6 +624,7 @@ def new_rows(
     Returns:
         pd.DataFrame: The new (and revised) rows.
     """
+    _check_areas(existing, fresh)
     prior = read_existing(existing, fresh)
     new = select_new(fresh, prior, include_revisions=include_revisions)
     _log.info("%d new/revised rows versus the existing extract", len(new))
@@ -614,6 +656,8 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
         SchemaChangeError: If the stored file has other columns than ``fresh``
             (for example a default-shape file updated with a tidy fetch); a
             ``ValueError``, raised by wrapkit's ``update_frame``.
+        ValueError: If the file holds two values for one period and other
+            areas.
     """  # ruff: ignore[extraneous-docstring-exception] - raised by update_frame
     path = Path(path)
     fresh = fresh.reset_index(drop=True)
@@ -629,6 +673,7 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
         # A blank file (as older versions wrote) holds no extract; wrapkit
         # reads a zero-byte file as a first run.
         path.write_bytes(b"")
+    _check_areas(path, fresh)
     keys = key_columns(fresh)
     dates = [k for k in keys if pd.api.types.is_datetime64_any_dtype(fresh[k])]
     order = [k for k in keys if k != "date"] + (["date"] if "date" in keys else [])

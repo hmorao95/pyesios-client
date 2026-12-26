@@ -50,6 +50,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   warning. If one was ever updated for two indicators, delete it and fetch it again.
   `new_observations` refuses such a file too, and a DataFrame that `indicator`
   returned for another indicator. Tidy files are not affected.
+- With `geo_agg`, a period whose value gained an area after it had been stored got a
+  second row beside the old one: `geo_ids`, the areas that contributed, counted as
+  part of the row's key. It now revises the stored value. A file with two values for
+  one period raises `ValueError`: delete it and fetch it again.
 - A start or end written `YYYYMMDD` is read as that day, and as an end covers all of
   it. It was sent as it stood.
 - **Files to fetch again**, because of the faults above (every version up to 0.5.0):

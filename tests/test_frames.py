@@ -421,3 +421,88 @@ def test_no_note_without_a_file(esios: EsiosClient, tmp_path: Path) -> None:
     install({"indicator": {"values": []}})
     esios.update_csv(tmp_path / "x.csv", 9)
     assert not list(tmp_path.iterdir())
+
+
+def _grouped(*rows: tuple[str, float, list[int]]) -> dict[str, object]:
+    """This function returns values added up over areas (``geo_agg``), with the areas that contributed."""
+    return {
+        "indicator": {
+            "values": [
+                {"value": value, "datetime": stamp, "geo_ids": areas}
+                for stamp, value, areas in rows
+            ]
+        }
+    }
+
+
+def test_an_area_that_reports_late_revises_the_value(
+    esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that the contributing areas are not part of a row's key."""
+    path = tmp_path / "x.csv"
+    later = ("2024-06-01T01:00+02:00", 3.5, [1, 2])
+    install(_grouped(("2024-06-01T00:00+02:00", 1.0, [1]), later))
+    esios.update_csv(path, 9, geo_agg="sum")
+    prior = pd.read_csv(path)
+    install(_grouped(("2024-06-01T00:00+02:00", 2.5, [1, 2]), later))
+    assert list(esios.new_observations(prior, 9, geo_agg="sum")["value"]) == [2.5]
+    assert list(esios.update_csv(path, 9, geo_agg="sum")["value"]) == [2.5]
+    stored = pd.read_csv(path)
+    assert list(stored["value"]) == [2.5, 3.5]
+    assert list(stored["geo_ids"]) == ["[1, 2]", "[1, 2]"]
+    before = path.read_bytes()
+    assert esios.update_csv(path, 9, geo_agg="sum").empty
+    assert path.read_bytes() == before
+
+
+def test_the_repeated_hour_keeps_both_values(
+    esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that 02:00 before and after the clock goes back are two values."""
+    summer, winter = "2024-10-27T02:00+02:00", "2024-10-27T02:00+01:00"
+    install(_grouped((summer, 1.0, [1]), (winter, 2.0, [1, 2])))
+    path = tmp_path / "x.csv"
+    for changed in (2, 0):
+        assert len(esios.update_csv(path, 9, geo_agg="sum")) == changed
+
+
+def test_groups_told_apart_only_by_their_areas_are_kept(
+    esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that several groups at one time (``geo_trunc``) stay separate rows."""
+    install(
+        _grouped(
+            ("2024-06-01T00:00+02:00", 1.0, [1]),
+            ("2024-06-01T00:00+02:00", 2.0, [2, 3]),
+        )
+    )
+    path = tmp_path / "x.csv"
+    for changed in (2, 0):
+        assert len(esios.update_csv(path, 9, geo_trunc="country")) == changed
+    assert list(pd.read_csv(path)["value"]) == [1.0, 2.0]
+
+
+def test_a_file_with_a_value_stored_twice_is_refused(
+    esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that a file in which version 0.5.0 kept both values is not updated."""
+    path = tmp_path / "x.csv"
+    install(
+        _grouped(
+            ("2024-06-01T00:00+02:00", 1.0, [1]),
+            ("2024-06-01T01:00+02:00", 3.5, [1, 2]),
+        )
+    )
+    esios.update_csv(path, 9, geo_agg="sum")
+    old = pd.read_csv(path)
+    twice = old.iloc[[0]].assign(value=2.5, geo_ids="[1, 2]")
+    pd.concat([twice, old]).to_csv(path, index=False)
+    before = path.read_bytes()
+    install(_grouped(("2024-06-01T02:00+02:00", 4.0, [1, 2])))
+    with pytest.raises(
+        ValueError, match=r"x\.csv holds two values for 2024-05-31T22:00"
+    ):
+        esios.update_csv(path, 9, geo_agg="sum")
+    with pytest.raises(ValueError, match="The existing extract holds two values"):
+        esios.new_observations(pd.read_csv(path), 9, geo_agg="sum")
+    assert path.read_bytes() == before
