@@ -42,6 +42,14 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   slash is now a folder and is created. The command `archive --out raw` wrote to
   `outputs/raw` although a folder `raw` was there; it now writes into the folder.
   Days saved to a missing folder have to be downloaded again, except the last.
+- `update_csv` overwrote or mixed the rows of a file when it was called for another
+  indicator, since the rows of the default shape do not name it. The indicator is now
+  noted beside the CSV, in `<file>.indicator.json`, and another one raises
+  `ValueError` before anything is fetched. A file without the note, from version
+  0.5.0 or earlier, still updates: it is taken for the indicator asked for, with a
+  warning. If one was ever updated for two indicators, delete it and fetch it again.
+  `new_observations` refuses such a file too, and a DataFrame that `indicator`
+  returned for another indicator. Tidy files are not affected.
 - A start or end written `YYYYMMDD` is read as that day, and as an end covers all of
   it. It was sent as it stood.
 - **Files to fetch again**, because of the faults above (every version up to 0.5.0):

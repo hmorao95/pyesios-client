@@ -41,8 +41,9 @@ below), the inclusive start/end handling (`_fmt`,
 `_date_arg`), the widening to whole periods (`_whole_periods`), `period_start`
 (UTC for sub-daily data, local calendar start
 otherwise), the float-to-integer code fix in `finish_tidy`, the incremental
-helpers (tz-aware keys compared in UTC, typed keys, a shape-mismatch error, and
-`check_periods`, which refuses a file with rows that whole periods would not replace)
+helpers (tz-aware keys compared in UTC, typed keys, a shape-mismatch error,
+`check_periods`, which refuses a file with rows that whole periods would not replace,
+and `check_indicator` with the `<file>.indicator.json` note, for the default shape)
 and the `--log-level` check (Fire may pass the level as an int).
 
 ## Setup

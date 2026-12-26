@@ -231,6 +231,13 @@ three need `start`, since ESIOS chooses the range without it: leaving it out rai
 as one that version 0.5.0 or earlier updated from the middle of a month, or one
 made with another `time_trunc`: delete it and fetch it again.
 
+The rows of the default shape do not name the indicator, so such a file holds one.
+It is noted beside the CSV, in `<file>.indicator.json`, and an update for another
+indicator raises `ValueError`. Keep the two together when you move, rename or commit
+the CSV: a file without its note, such as one from version 0.5.0 or earlier, is taken
+for the indicator asked for, with a warning in the log. A tidy file can hold several
+indicators and has no note.
+
 ```python
 client.update_csv("pvp.csv", 44, start="2024-01-01", end="2024-12-31")
 client.update_csv("pvp_tidy.csv", 44, start="2024-01-01", end="2024-12-31", tidy=True)

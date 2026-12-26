@@ -18,6 +18,7 @@ file with other columns and writes it with the same bytes on every run.
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import json  # For the note beside a CSV
 import logging  # For the package logger the helpers report to
 from pathlib import Path  # For the Parquet and CSV file paths
 from typing import TYPE_CHECKING  # For imports needed only by the type checker
@@ -122,6 +123,9 @@ ZONE = "Europe/Madrid"
 #: Columns that say when a value applies (``datetime_utc`` and ``tz_time``
 #: repeat the default shape's ``datetime``).
 _TIME_COLUMNS = frozenset({"date", "datetime", "datetime_utc", "tz_time"})
+
+#: Ending of the note beside a default-shape CSV that names its indicator.
+_NOTE_SUFFIX = ".indicator.json"
 
 #: Length of ``YYYY-MM-DDTHH:MM:SS``, the wall-clock part of an ISO timestamp.
 _WALL_CLOCK_LENGTH = 19
@@ -278,6 +282,100 @@ def read_existing(
         c: str for c in key_columns(fresh) if c in header
     }
     return pd.read_csv(path, dtype=text_keys)
+
+
+def _noted_indicator(note: Path) -> str | None:
+    """
+    This function reads which indicator a CSV holds, from the note beside it.
+
+    Args:
+        note (Path): The note, which may have been written by hand.
+
+    Returns:
+        str | None: The indicator id, or ``None`` without a note.
+
+    Raises:
+        ValueError: If the note is not such an object.
+    """
+    if not note.exists():
+        return None
+    try:
+        return str(json.loads(note.read_text(encoding="utf-8-sig"))["indicator_id"])
+    except (KeyError, TypeError, ValueError) as error:
+        msg = f'{note} must hold JSON such as {{"indicator_id": "44"}}'
+        raise ValueError(msg) from error
+
+
+def check_indicator(
+    existing: pd.DataFrame | str | Path, indicator_id: int | str
+) -> None:
+    """
+    This function refuses a default-shape extract of another indicator than the one asked for.
+
+    Its rows do not name the indicator, so an update would overwrite one with
+    the other. A file without a note passes, and so does a DataFrame without
+    ``indicator_id`` in its ``attrs``.
+
+    Args:
+        existing (pd.DataFrame | str | Path): The prior extract or a CSV path;
+            a missing or zero-byte file passes.
+        indicator_id (int | str): The indicator asked for.
+
+    Raises:
+        ValueError: If the extract holds another indicator.
+    """
+    name = "The existing extract"
+    if isinstance(existing, pd.DataFrame):
+        held = existing.attrs.get("indicator_id")
+    else:
+        path = Path(existing)
+        if not path.exists() or path.stat().st_size == 0:
+            return
+        name = str(path)
+        held = _noted_indicator(path.with_name(path.name + _NOTE_SUFFIX))
+    if held is None or str(held) == str(indicator_id):
+        return
+    msg = (
+        f"{name} holds indicator {held} and not {indicator_id}. Its rows do not name "
+        "the indicator, so an update would mix the two: use another file, or delete "
+        "this one and fetch the full period again. A file made with tidy=True can "
+        "hold several indicators."
+    )
+    raise ValueError(msg)
+
+
+def _note_indicator(path: Path, fresh: pd.DataFrame, *, created: bool) -> None:
+    """
+    This function notes the indicator of a default-shape CSV beside it, in ``<file>.indicator.json``.
+
+    A tidy file names the indicator in each row, so a note left from an
+    earlier file at that path is removed.
+
+    Args:
+        path (Path): The CSV, already updated.
+        fresh (pd.DataFrame): The freshly fetched frame, with ``indicator_id``
+            in its ``attrs``.
+        created (bool): Whether the CSV is new; an older one without a note is
+            logged.
+    """
+    note = path.with_name(path.name + _NOTE_SUFFIX)
+    if "indicator_id" in fresh.columns:
+        note.unlink(missing_ok=True)
+        return
+    indicator_id = str(fresh.attrs["indicator_id"])
+    if not created:
+        if note.exists():
+            return
+        _log.warning(
+            "%s does not say which indicator it holds (there was no %s beside it); "
+            "noted as %s, the one asked for. If it held another, delete it and fetch "
+            "it again",
+            path,
+            note.name,
+            indicator_id,
+        )
+    text = json.dumps({"indicator_id": indicator_id}, indent=2) + "\n"
+    note.write_text(text, encoding="utf-8", newline="\n")
 
 
 def own_rows(existing: pd.DataFrame | str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
@@ -503,6 +601,7 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
     has the same bytes on every run; if nothing changed it is left untouched.
     Timestamp keys are compared in UTC, so rows written with changing UTC
     offsets still match. A zero-byte or blank file counts as no prior extract.
+    A default-shape file gets a note of its indicator beside it.
 
     Args:
         path (str | Path): The CSV to create or update.
@@ -555,6 +654,7 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
             path,
             result.rows,
         )
+    _note_indicator(path, fresh, created=result.created)
     return result.changes
 
 

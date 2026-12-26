@@ -44,6 +44,7 @@ from wrapkit.log import package_logger  # For the package logger
 from pyesios._frames import (
     CALENDAR_TRUNCS,  # For the time steps of a day or longer
     ZONE,  # For the zone of ESIOS's days
+    check_indicator,  # For refusing a file of another indicator
     check_periods,  # For refusing a file with rows that would stay beside whole periods
     empty_quantity_units,  # For the unit column of files from older versions
     finish_tidy,  # For the tidy shape
@@ -1289,8 +1290,10 @@ class EsiosClient(BaseClient):
             **kwargs (Any): Forwarded to :meth:`indicator`.
 
         Returns:
-            pd.DataFrame: The fetched rows.
+            pd.DataFrame: The fetched rows, with the ``attrs`` of one answer.
         """
+        if not kwargs.get("tidy"):
+            check_indicator(existing, indicator_id)
         step = kwargs.get("time_trunc", "hour")
         if step != "hour" and step not in CALENDAR_TRUNCS:
             # The indicator's own granularity, or a finer step: nothing to widen.
@@ -1306,6 +1309,7 @@ class EsiosClient(BaseClient):
             more = self._frame(indicator_id, start=first, end=last, **kwargs)
             if not more.empty:
                 fresh = pd.concat([more, fresh], ignore_index=True)
+                fresh.attrs = more.attrs
         check_periods(existing, stored, fresh, step)
         return fresh
 
@@ -1342,7 +1346,8 @@ class EsiosClient(BaseClient):
         ``value`` and ``unit`` (timestamps compared in UTC, other keys as
         text); with ``include_revisions`` rows whose value changed are returned
         too. This is the file-free building block of :meth:`update_csv`: it
-        asks for whole periods as that does, and refuses the same extracts.
+        asks for whole periods as that does, and refuses the same extracts. A
+        DataFrame from :meth:`indicator` carries its indicator in ``attrs``.
 
         Args:
             existing (pd.DataFrame | str | Path): The prior extract or a CSV
@@ -1378,6 +1383,12 @@ class EsiosClient(BaseClient):
         whole period would not replace raises ``ValueError``: one that version
         0.5.0 or earlier updated from inside a period, or one made with another
         ``time_trunc``.
+
+        The rows of the default shape do not name the indicator, so such a file
+        holds one: it is noted beside the file, in ``<file>.indicator.json``,
+        and another raises ``ValueError``. A file without that note is taken
+        for the indicator asked for, with a warning in the log. A tidy file
+        can hold several indicators.
 
         Version 0.5.0 and earlier stored the quantity (``magnitud``) as the
         ``unit`` of a tidy file; the update empties it for this indicator.

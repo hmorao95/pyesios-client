@@ -2,6 +2,7 @@
 
 from __future__ import annotations  # For postponed evaluation of annotations
 
+import json  # For reading the note beside a CSV
 import logging  # For the INFO level caught by caplog
 import sys  # For hiding polars
 from pathlib import Path  # For the tmp_path hints
@@ -334,3 +335,89 @@ def test_new_observations(
     assert sorted(only_new["value"]) == [3.0, 103.0]
     with pytest.raises(ValueError, match="other shape"):
         esios.new_observations(path, 44, tidy=True)
+
+
+def test_update_csv_refuses_another_indicator(
+    esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that a default-shape file, whose rows name no indicator, holds only one."""
+    path = tmp_path / "x.csv"
+    install(hourly_payload(1.0, 2.0, 3.0))
+    esios.update_csv(path, 9)
+    note = tmp_path / "x.csv.indicator.json"
+    assert json.loads(note.read_text("utf-8")) == {"indicator_id": "9"}
+    before = path.read_bytes()
+    fake = install(hourly_payload(7.0, 8.0))
+    message = r"x\.csv holds indicator 9 and not 44\. .*use another file"
+    with pytest.raises(ValueError, match=message):
+        esios.update_csv(path, 44)
+    with pytest.raises(ValueError, match=message):
+        esios.new_observations(path, "44")
+    assert path.read_bytes() == before
+    assert not fake.requests
+    # Its own indicator goes on, as a number or as text.
+    assert len(esios.update_csv(path, "9")) == 4
+    # A new file at the same place may hold another one.
+    path.unlink()
+    assert len(esios.update_csv(path, 44)) == 4
+    assert json.loads(note.read_text("utf-8")) == {"indicator_id": "44"}
+
+
+def test_new_observations_refuses_a_frame_of_another_indicator(
+    esios: EsiosClient,
+) -> None:
+    """This function checks the indicator a fetched frame carries; one without it is taken as given."""
+    install(hourly_payload(1.0))
+    prior = esios.indicator(9)
+    with pytest.raises(ValueError, match="The existing extract holds indicator 9"):
+        esios.new_observations(prior, 44)
+    assert esios.new_observations(prior, 9).empty
+    prior.attrs = {}
+    assert esios.new_observations(prior, 44).empty
+
+
+def test_a_tidy_file_holds_several_indicators(
+    esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that the tidy shape, whose rows name the indicator, needs no note."""
+    path = tmp_path / "x.csv"
+    install(hourly_payload(1.0))
+    esios.update_csv(path, 9)
+    path.unlink()
+    for indicator_id in (9, 44):
+        assert len(esios.update_csv(path, indicator_id, tidy=True)) == 2
+    assert len(pd.read_csv(path)) == 4
+    assert [item.name for item in tmp_path.iterdir()] == ["x.csv"]
+    prior = esios.indicator(9, tidy=True)
+    assert len(esios.new_observations(prior, 44, tidy=True)) == 2
+
+
+def test_a_file_without_a_note_is_taken_as_asked_once(
+    esios: EsiosClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """This function checks that a file from version 0.5.0 still updates, with one warning."""
+    path = tmp_path / "x.csv"
+    install(hourly_payload(1.0))
+    esios.update_csv(path, 9)
+    note = tmp_path / "x.csv.indicator.json"
+    assert not caplog.records
+    note.unlink()
+    assert esios.update_csv(path, 9).empty
+    assert "x.csv does not say which indicator it holds" in caplog.text
+    caplog.clear()
+    assert esios.update_csv(path, 9).empty
+    assert not caplog.records
+    # A note written by hand: a byte order mark, and the id as a number.
+    note.write_text('{"indicator_id": 9}', encoding="utf-8-sig")
+    assert esios.update_csv(path, 9).empty
+    for text in ("indicator 9", "[9]", "{}"):
+        note.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match=r"x\.csv\.indicator\.json must hold"):
+            esios.update_csv(path, 9)
+
+
+def test_no_note_without_a_file(esios: EsiosClient, tmp_path: Path) -> None:
+    """This function checks that an answer without values leaves neither a file nor a note."""
+    install({"indicator": {"values": []}})
+    esios.update_csv(tmp_path / "x.csv", 9)
+    assert not list(tmp_path.iterdir())
