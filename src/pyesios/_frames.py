@@ -453,6 +453,75 @@ def own_rows(existing: pd.DataFrame | str | Path, fresh: pd.DataFrame) -> pd.Dat
     return stored[theirs.isin(mine)]
 
 
+def _area_codes(frame: pd.DataFrame) -> pd.Series:
+    """
+    This function returns the area of each row as text, ``8741.0`` (from a column with gaps) as ``8741``.
+
+    Args:
+        frame (pd.DataFrame): Rows of either shape with a ``geo_id``.
+
+    Returns:
+        pd.Series: The codes.
+    """
+    codes: pd.Series = frame["geo_id"].astype(str).str.removesuffix(".0")
+    return codes
+
+
+def held_rows(
+    existing: pd.DataFrame | str | Path, indicator_id: int | str, areas: object
+) -> pd.DataFrame:
+    """
+    This function returns the stored rows of an indicator, before anything is fetched.
+
+    Args:
+        existing (pd.DataFrame | str | Path): The prior extract or a CSV path.
+        indicator_id (int | str): The indicator asked for. Rows of the default
+            shape do not name theirs (see :func:`check_indicator`).
+        areas (object): The areas asked for: one, a list, or ``None`` for all.
+
+    Returns:
+        pd.DataFrame: The rows; none if one of ``areas`` has no row, or the
+        extract is missing or has no dates.
+    """
+    if isinstance(existing, pd.DataFrame):
+        stored = existing
+    else:
+        try:
+            stored = pd.read_csv(existing, dtype=str)
+        except (FileNotFoundError, pd.errors.EmptyDataError):
+            return pd.DataFrame()
+    if not {"date", "datetime"} & set(stored.columns):
+        return pd.DataFrame()
+    if "indicator_id" in stored.columns:
+        stored = stored[stored["indicator_id"].astype(str) == str(indicator_id)]
+    if areas is not None and "geo_id" in stored.columns:
+        wanted = {str(area) for area in (areas if isinstance(areas, list) else [areas])}
+        codes = _area_codes(stored)
+        stored = stored[codes.isin(wanted if wanted <= set(codes) else ())]
+    return stored
+
+
+def warn_new_areas(held: pd.DataFrame, fresh: pd.DataFrame) -> None:
+    """
+    This function logs a warning for areas that an update without a start found and the extract lacks.
+
+    They are stored from the last period of the others, not from their own first.
+
+    Args:
+        held (pd.DataFrame): The stored rows, from :func:`held_rows`.
+        fresh (pd.DataFrame): The freshly fetched frame.
+    """
+    if "geo_id" not in held.columns or "geo_id" not in fresh.columns:
+        return
+    new = sorted(set(_area_codes(fresh)) - set(_area_codes(held)))
+    if new:
+        _log.warning(
+            "New to the extract, and fetched only from its last period on: geo_id %s. "
+            "Update once with start to fetch what came before",
+            ", ".join(new),
+        )
+
+
 def _local_times(frame: pd.DataFrame) -> pd.Series:
     """
     This function returns when each row applies, in Spanish local time.
@@ -478,7 +547,7 @@ def last_time(stored: pd.DataFrame) -> pd.Timestamp | None:
     This function returns the latest local time among stored daily, monthly or yearly rows.
 
     Args:
-        stored (pd.DataFrame): Rows from :func:`own_rows`.
+        stored (pd.DataFrame): Rows from :func:`own_rows` or :func:`held_rows`.
 
     Returns:
         pd.Timestamp | None: The time, or ``None`` without a valid one.

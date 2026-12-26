@@ -18,9 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   last instant, or to the end of today while the period is open. If the range begins
   after the last day, month or year stored, that one is fetched again in a second
   request, so it does not stay partial.
-- With `time_trunc` `day`, `month` or `year`, `update_csv` and `new_observations`
-  raise `ValueError` without a `start`: ESIOS then chooses the range, which need not
-  cover whole periods.
+- With `time_trunc` `day`, `month` or `year` and no `start`, `update_csv` and
+  `new_observations` left the range to ESIOS, which need not cover whole periods. They
+  now go on from the last day, month or year stored, to the end of today unless `end`
+  is given. When the file has no row of the indicator, or of an area in `geo_ids`, they
+  raise `ValueError`: a first run needs a `start`.
 - `indicator` and `to_parquet` still send the range as given, and now log a warning
   when it cuts the first or last day, month or year.
 - In the tidy shape a day, month or year is dated on its start, as documented. It had
@@ -47,9 +49,10 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   noted beside the CSV, in `<file>.indicator.json`, and another one raises
   `ValueError` before anything is fetched. A file without the note, from version
   0.5.0 or earlier, still updates: it is taken for the indicator asked for, with a
-  warning. If one was ever updated for two indicators, delete it and fetch it again.
-  `new_observations` refuses such a file too, and a DataFrame that `indicator`
-  returned for another indicator. Tidy files are not affected.
+  warning. If one was ever updated for two indicators, delete it and fetch it again:
+  nothing in it shows which rows belong to which. `new_observations` refuses a file of
+  another indicator too, and a DataFrame that `indicator` returned for another one.
+  Tidy files are not affected.
 - With `geo_agg`, a period whose value gained an area after it had been stored got a
   second row beside the old one: `geo_ids`, the areas that contributed, counted as
   part of the row's key. It now revises the stored value. A file with two values for
@@ -66,21 +69,25 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   it. It was sent as it stood.
 - **Files to fetch again**, because of the faults above (every version up to 0.5.0):
   - **CSVs updated with `time_trunc` `day`, `month` or `year` and a start or end
-    inside such a period.** Look for two rows in one month (or day, or year), or for
-    one that is too low. An update now raises `ValueError` for a file with two rows
-    in one period, or with a tidy date that is not the start of its period: delete it
-    and fetch it again. A partial value that is dated on the start of its period
-    cannot be told from a whole one: run one update whose `start` lies on or before
-    the first doubtful period, which puts it right. Files updated with the same start
-    on every run, or with a start on the 1st of a month (for days: with dates that
-    have no time of day), have whole periods except perhaps the first one stored and
-    the one that was open.
+    inside such a period, or without a start.** Look for two rows in one month (or
+    day, or year), or for one that is too low. An update now raises `ValueError` for a
+    file with two rows in one period, or with a tidy date that is not the start of its
+    period: delete it and fetch it again. A partial value that is dated on the start
+    of its period cannot be told from a whole one: run one update whose `start` lies
+    on or before the first doubtful period, which puts it right. Files updated with
+    the same start on every run have whole periods except perhaps the first and the
+    last one. So have files updated from the 1st of a month (for days: with dates that
+    have no time of day), except also for any that was stored before it was over and
+    that no later run covered.
   - **Tidy files made with these steps from inside a period**: their first date is
     not the start of its period. Fetch them again from the beginning of it.
   - **CSVs with `time_trunc="hour"`** of a series with values every quarter of an
     hour, if a start or end lay inside an hour, as `datetime.now()` does: that hour
     can be partial, or have a second row that is not on the hour. These are not
     detected. Delete the file and fetch it again.
+  - Named above: tidy Parquet files (a word such as `Precio` in `unit`), files updated
+    for two indicators or holding two values for one period, and archive days saved to
+    a folder that did not exist.
 
 ### Changed
 

@@ -324,7 +324,8 @@ class _Cli:
                 ``outputs/``.
             indicator_id (int): Numeric ESIOS indicator id, e.g. ``884``.
             start (str | None): Start date, ``YYYY-MM-DD``, ISO datetime, year,
-                quarter or month.
+                quarter or month. Without it days, months and years go on from
+                the last one stored.
             end (str | None): End date, inclusive (a year, quarter or month
                 covers the whole period).
             time_trunc (str): ``hour``, ``day``, ``month`` or ``year``.

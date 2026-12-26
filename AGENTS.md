@@ -149,9 +149,10 @@ codespell back to the versions in `uv.lock` if it moved them past those.
 - **Dates**: start and end are inclusive periods, handled by `client._fmt` for
   every path (library and CLI). ESIOS combines only the values between them, so
   `update_csv` and `new_observations` widen the range to whole hours, days,
-  months or years (`client._whole_periods`), refuse days, months and years
-  without a start, and fetch the last stored day, month or year again when the
-  range begins after it (`EsiosClient._update_rows`); `indicator` sends the range
+  months or years (`client._whole_periods`), and fetch the last stored day, month
+  or year again when the range begins after it (`EsiosClient._update_rows`). Without
+  a start days, months and years go on from that one (`client._range_from`), and
+  are refused when the file has none; `indicator` sends the range
   as given and logs a warning. Days, months and years are Spanish ones: test a
   change with the two days on which the clock changes (23 and 25 hours).
 - **Unit**: ESIOS's answers have none. `magnitud` is the quantity in Spanish

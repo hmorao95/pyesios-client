@@ -50,11 +50,13 @@ from pyesios._frames import (
     check_periods,  # For refusing a file with rows that would stay beside whole periods
     empty_quantity_units,  # For the unit column of files from older versions
     finish_tidy,  # For the tidy shape
+    held_rows,  # For the stored rows that an update without a start goes on from
     last_time,  # For the last period stored
     new_rows,  # For the rows new_observations returns
     own_rows,  # For the stored rows of the fetched series
     period_start,  # For the tidy ``date`` column
     update_csv_file,  # For update_csv
+    warn_new_areas,  # For areas that such an update fetches only in part
     write_parquet,  # For to_parquet
 )
 from pyesios._frames import as_polars as as_polars_frame  # For the polars output
@@ -313,9 +315,9 @@ def _whole_periods(
         tuple[str | None, str | None]: The start and end to send.
 
     Raises:
-        ValueError: If days, months or years are asked for without a start, or
-            with a start or end that is not ISO 8601: whether it cuts a period
-            cannot be told.
+        ValueError: If days, months or years are asked for without a start
+            (there was no stored row to take it from), or with a start or end
+            that is not ISO 8601: whether it cuts a period cannot be told.
     """
     first = None if start is None else _fmt(start, end_of_day=False)
     last = None if end is None else _fmt(end, end_of_day=True)
@@ -326,9 +328,10 @@ def _whole_periods(
         )
     if first is None:
         msg = (
-            f"time_trunc={time_trunc!r} needs start here: without it ESIOS chooses "
-            f"the range, and a {time_trunc} that it covers only in part would be "
-            f"stored as a whole one. Pass a day in the first {time_trunc} to fetch."
+            f"time_trunc={time_trunc!r} needs start here: there is no stored row of the "
+            "indicator, or of one of the areas, to go on from. ESIOS would choose the "
+            f"range, and a {time_trunc} that it covers only in part would be stored as "
+            f"a whole one. Pass a day in the first {time_trunc} to fetch."
         )
         raise ValueError(msg)
     opens = _local_time(first)
@@ -346,6 +349,28 @@ def _whole_periods(
         whole = min(_bounds(day, time_trunc)[1], max(day, _today()))
         last = f"{whole}T{_DAY_END}"
     return first, last
+
+
+def _range_from(
+    latest: pd.Timestamp, end: str | date | None
+) -> tuple[date, str | date]:
+    """
+    This function returns the range of an update without a start: from the last stored period to today.
+
+    Args:
+        latest (pd.Timestamp): The last local time stored; in a forecast it
+            lies ahead of today.
+        end (str | date | None): The (inclusive) end asked for, if any.
+
+    Returns:
+        tuple[date, str | date]: The start, no later than today or ``end``,
+        and the end: ``end``, or the later of today and ``latest``.
+    """
+    stored, today = latest.date(), _today()
+    if end is None:
+        return min(stored, today), max(stored, today)
+    closes = _local_time(_fmt(end, end_of_day=True))
+    return min(stored, today, closes.date() if closes else today), end
 
 
 def _warn_partial(
@@ -1315,13 +1340,14 @@ class EsiosClient(BaseClient):
         The range is widened by :func:`_whole_periods`. If a range of days,
         months or years begins after the last one stored for the same series,
         that one is fetched as well: it may have been stored before it was
-        over.
+        over. Without a start they go on from that one (:func:`_range_from`).
 
         Args:
             existing (pd.DataFrame | str | Path): The prior extract or a CSV
                 path.
             indicator_id (int | str): Numeric ESIOS indicator id.
             start (str | date | None): The start, as in :meth:`indicator`.
+                ``None`` with days, months or years: the last one stored.
             end (str | date | None): The end, inclusive, as in
                 :meth:`indicator`.
             **kwargs (Any): Forwarded to :meth:`indicator`.
@@ -1338,8 +1364,15 @@ class EsiosClient(BaseClient):
         if step != "hour" and step not in CALENDAR_TRUNCS:
             # The indicator's own granularity, or a finer step: nothing to widen.
             return self._frame(indicator_id, start=start, end=end, **kwargs)
+        held = None
+        if start is None and step in CALENDAR_TRUNCS:
+            held = held_rows(existing, indicator_id, kwargs.get("geo_ids"))
+            if (latest := last_time(held)) is not None:
+                start, end = _range_from(latest, end)
         first, last = _whole_periods(start, end, step)
         fresh = self._frame(indicator_id, start=first, end=last, **kwargs)
+        if held is not None:
+            warn_new_areas(held, fresh)
         if step == "hour":
             return fresh
         stored = own_rows(existing, fresh)
@@ -1419,11 +1452,16 @@ class EsiosClient(BaseClient):
         hour, day, month or year and the end on to the last instant, or to the
         end of today while the period is open. If a range of days, months or
         years begins after the last one stored, that one is fetched again too,
-        since it may have been stored before it was over. These three need
-        ``start``: without it ESIOS chooses the range. A file with rows that a
-        whole period would not replace raises ``ValueError``: one that version
-        0.5.0 or earlier updated from inside a period, or one made with another
-        ``time_trunc``.
+        since it may have been stored before it was over. Without ``start``
+        these three go on from the last one stored for the indicator (and
+        ``geo_ids``), to the end of today unless ``end`` is given. With nothing
+        to go on from they raise ``ValueError``, since ESIOS would choose the
+        range.
+
+        A file with rows that a whole period would not replace raises
+        ``ValueError``: one that version 0.5.0 or earlier updated from inside a
+        period, or one made with a finer ``time_trunc``. A coarser one is not
+        noticed, and neither is another ``time_agg``.
 
         The rows of the default shape do not name the indicator, so such a file
         holds one: it is noted beside the file, in ``<file>.indicator.json``,

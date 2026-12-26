@@ -12,6 +12,7 @@ import pytest  # For fixtures, parametrize and raises checks
 
 from fakes import (
     GroupingApi,  # For a service that groups the values asked for
+    install,  # For serving canned answers
     install_grouping,  # For serving it
 )
 from pyesios import EsiosClient  # For the client fixture hint
@@ -267,7 +268,7 @@ def test_new_observations_asks_for_whole_periods(
 def test_days_months_and_years_need_a_start(
     esios: EsiosClient, tmp_path: Path, step: str
 ) -> None:
-    """This function checks that an update without start is refused before any request."""
+    """This function checks that without start and without a stored row nothing is asked for."""
     api = install_grouping(GroupingApi())
     path = tmp_path / "x.csv"
     with pytest.raises(ValueError, match=f"time_trunc='{step}' needs start"):
@@ -275,6 +276,113 @@ def test_days_months_and_years_need_a_start(
     with pytest.raises(ValueError, match="needs start"):
         esios.new_observations(path, 44, end="2024", time_trunc=step)
     assert api.queries == []
+    # A file with rows, but none of the indicator or of one of the areas.
+    esios.update_csv(path, 9, start="2024", end="2024", time_trunc=step, tidy=True)
+    for indicator_id, areas in ((44, None), (9, [8741, 8742])):
+        with pytest.raises(ValueError, match="no stored row of the indicator, or of"):
+            esios.update_csv(
+                path, indicator_id, geo_ids=areas, time_trunc=step, tidy=True
+            )
+    for empty in (pd.DataFrame(), pd.DataFrame({"value": [1.0]})):
+        with pytest.raises(ValueError, match="needs start"):
+            esios.new_observations(empty, 44, time_trunc=step)
+    assert len(api.queries) == 1
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+@pytest.mark.parametrize("dated", DATED)
+@pytest.mark.parametrize(
+    ("step", "asked", "expected"),
+    [
+        (
+            "day",
+            ("2024-10-27", "2024-10-28"),
+            [("2024-10-26", 24), ("2024-10-27", 25), ("2024-10-28", 24)],
+        ),
+        (
+            "month",
+            ("2024-10-01", "2024-10-28"),
+            [("2024-08-01", 744), ("2024-09-01", 720), ("2024-10-01", 673)],
+        ),
+        (
+            "year",
+            ("2024-01-01", "2024-10-28"),
+            [("2023-01-01", 8760), ("2024-01-01", 7248)],
+        ),
+    ],
+)
+def test_an_update_without_start_goes_on_from_the_file(
+    monkeypatch: pytest.MonkeyPatch,
+    esios: EsiosClient,
+    tmp_path: Path,
+    asked: tuple[str, str],
+    expected: list[tuple[str, float]],
+    *,
+    step: str,
+    dated: str,
+    tidy: bool,
+) -> None:
+    """This function checks that the last stored day, month or year is completed, in one request."""
+    api = install_grouping(GroupingApi(dated=dated, until="2024-10-27 09:30"))
+    path = tmp_path / "x.csv"
+    query: dict[str, Any] = {"time_trunc": step, "tidy": tidy}
+    monkeypatch.setattr(esios_client, "_today", lambda: date(2024, 10, 27))
+    esios.update_csv(path, 44, start=expected[0][0], end="2024-10-27", **query)
+    prior = pd.read_csv(path)
+    # The next day: the last period is longer, or over.
+    api.until = "2024-10-28 23:45"
+    monkeypatch.setattr(esios_client, "_today", lambda: date(2024, 10, 28))
+    api.queries.clear()
+    revised = esios.new_observations(prior, 44, geo_ids=8741, **query)
+    esios.update_csv(path, 44, **query)
+    assert [(sent["start_date"], sent["end_date"]) for sent in api.queries] == [
+        (f"{asked[0]}T00:00:00", f"{asked[1]}T23:59:59")
+    ] * 2
+    assert _stored(path) == [(f"{day} 00:00", value) for day, value in expected]
+    assert list(revised["value"]) == [v for d, v in expected if d >= asked[0]]
+    assert esios.update_csv(path, 44, **query).empty
+
+
+def test_an_update_without_start_has_an_end(esios: EsiosClient, tmp_path: Path) -> None:
+    """This function checks the range when the last stored day lies ahead, or after the end asked for."""
+    api = install_grouping(GroupingApi())
+    path = tmp_path / "x.csv"
+    query: dict[str, Any] = {"time_trunc": "day"}
+    # A forecast: today is 20 August.
+    esios.update_csv(path, 44, start="2024-08-18", end="2024-08-22", **query)
+    for end, asked in (
+        (None, ("2024-08-20", "2024-08-22")),
+        ("2024-08-25", ("2024-08-20", "2024-08-25")),
+        ("2024-08-19", ("2024-08-19", "2024-08-19")),
+    ):
+        esios.update_csv(path, 44, end=end, **query)
+        sent = api.queries[-1]
+        assert (sent["start_date"][:10], sent["end_date"][:10]) == asked
+    with pytest.raises(ValueError, match=r"^end must be YYYY-MM-DD"):
+        esios.update_csv(path, 44, end="25/08/2024", **query)
+
+
+def test_an_update_without_start_names_new_areas(
+    esios: EsiosClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """This function checks the warning for an area of which only the last periods are fetched."""
+
+    def answer(*areas: int | None) -> dict[str, object]:
+        """This function returns the value of July for each area."""
+        stamp = "2024-07-01T00:00:00.000+02:00"
+        rows = [{"datetime": stamp, "value": 1.0, "geo_id": area} for area in areas]
+        return {"indicator": {"values": rows}}
+
+    path = tmp_path / "x.csv"
+    # A row without an area makes pandas write 3 as 3.0.
+    install(answer(3, None))
+    esios.update_csv(path, 600, start="2024-07", time_trunc="month")
+    esios.update_csv(path, 600, time_trunc="month")
+    assert not caplog.records
+    install(answer(3, None, 1))
+    esios.update_csv(path, 600, time_trunc="month")
+    assert "fetched only from its last period on: geo_id 1. Update" in caplog.text
+    assert len(pd.read_csv(path)) == 3
 
 
 @pytest.mark.parametrize(

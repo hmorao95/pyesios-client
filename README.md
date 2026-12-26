@@ -219,17 +219,26 @@ wrapkit's `update_frame`, so the file is sorted by the key and has the same byte
 on every run. Use the same `tidy` setting on every run: a file of the other
 shape raises `wrapkit.incremental.SchemaChangeError`. Use the same `time_trunc`
 and `time_agg` too: the file does not record them, so another setting would mix
-sums and averages. `new_observations` is the file-free version.
+months and days, or sums and averages. `new_observations` is the file-free version.
 
 Whole periods are stored, whatever `start` and `end` fall on: the start moves back
 to the beginning of its hour, day, month or year, and the end on to the last
 instant of its own, or to the end of today while the period is open. If a range of
 days, months or years begins after the last one stored, that one is fetched again
-in a second request, because it may have been stored before it was over. These
-three need `start`, since ESIOS chooses the range without it: leaving it out raises
-`ValueError`. So does a file with rows that a whole period would not replace, such
-as one that version 0.5.0 or earlier updated from the middle of a month, or one
-made with another `time_trunc`: delete it and fetch it again.
+in a second request, because it may have been stored before it was over. An hour is
+not: where values come every quarter of an hour, begin the next range no later than
+the last hour stored.
+
+Without `start`, an update by day, month or year goes on from the last one stored, to
+the end of today unless you give `end`. Give a `start` to fetch older values again
+that ESIOS may have revised. The first run needs one too, and so does an area in
+`geo_ids` that the file does not hold: ESIOS would choose the range, so leaving
+`start` out then raises `ValueError`.
+
+A file with rows that a whole period would not replace also raises `ValueError`, such
+as one that version 0.5.0 or earlier updated from the middle of a month, or one of
+hours that is updated by month: delete it and fetch it again. The reverse, days added
+to a file of months, is not noticed.
 
 The rows of the default shape do not name the indicator, so such a file holds one.
 It is noted beside the CSV, in `<file>.indicator.json`, and an update for another
