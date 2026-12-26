@@ -280,6 +280,9 @@ def _whole_hour(text: str, *, end: bool) -> str:
         moment = datetime.fromisoformat(text)
     except ValueError:
         return text
+    if moment.tzinfo is not None:
+        # An hour begins at the same time in Spain and in UTC, but not at +05:30.
+        moment = moment.astimezone(UTC)
     edge = (
         moment.replace(minute=59, second=59)
         if end

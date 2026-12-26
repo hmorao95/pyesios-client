@@ -155,6 +155,18 @@ def test_update_csv_keeps_whole_hours(
     assert [value for _, value in _stored(path)] == [1.0] * 25
 
 
+def test_hours_are_spanish_ones_at_any_offset(
+    esios: EsiosClient, tmp_path: Path
+) -> None:
+    """This function checks that a whole hour written at +05:30 is not widened to half of the one before."""
+    install_grouping(GroupingApi())
+    path = tmp_path / "x.csv"
+    esios.update_csv(path, 600, start="2024-07-01", end="2024-07-01")
+    start, end = "2024-07-01T12:30:00+05:30", "2024-07-01T14:29:59+05:30"
+    assert esios.update_csv(path, 600, start=start, end=end).empty
+    assert [value for _, value in _stored(path)] == [1.0] * 24
+
+
 def test_hourly_requests_without_cut_hours_are_unchanged(
     esios: EsiosClient, tmp_path: Path
 ) -> None:
