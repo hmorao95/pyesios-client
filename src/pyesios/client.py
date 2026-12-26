@@ -45,6 +45,7 @@ from pyesios._frames import (
     CALENDAR_TRUNCS,  # For the time steps of a day or longer
     ZONE,  # For the zone of ESIOS's days
     check_periods,  # For refusing a file with rows that would stay beside whole periods
+    empty_quantity_units,  # For the unit column of files from older versions
     finish_tidy,  # For the tidy shape
     last_time,  # For the last period stored
     new_rows,  # For the rows new_observations returns
@@ -1139,8 +1140,9 @@ class EsiosClient(BaseClient):
 
         With ``tidy=True`` the result is a long DataFrame with exactly the
         columns ``date``, ``indicator_id``, ``geo_id``, ``geo_name``,
-        ``value`` and ``unit`` (the indicator's ``magnitud``, e.g. ``€/MWh``),
-        the shape shared by the other API wrappers. ESIOS timestamps carry a
+        ``value`` and ``unit``, the shape shared by the other API wrappers.
+        ``unit`` is missing: ESIOS names the quantity (``magnitud``, such as
+        ``Precio``) but no unit. ESIOS timestamps carry a
         UTC offset: for sub-daily data (``hour``, ...) ``date`` is the period
         start converted to **UTC, then tz-naive**; for ``day``, ``month`` and
         ``year`` it is the local (Spanish) calendar period start, so a month
@@ -1184,8 +1186,9 @@ class EsiosClient(BaseClient):
 
         Returns:
             pd.DataFrame | dict[str, Any] | pl.DataFrame: The values
-            (``datetime`` parsed to UTC, ``indicator_id`` and ``name`` in
-            ``attrs``), the tidy frame, a polars frame, or the raw dict.
+            (``datetime`` parsed to UTC), the tidy frame, a polars frame, or
+            the raw dict. The pandas frames have ``indicator_id``, ``name``
+            and ``magnitud`` in ``attrs``.
 
         Raises:
             ValueError: If ``tidy`` or ``as_polars`` is combined with
@@ -1220,16 +1223,16 @@ class EsiosClient(BaseClient):
         if not as_dataframe:
             return ind
         if tidy:
-            tidy_frame = _to_tidy(ind, indicator_id, time_trunc)
-            return as_polars_frame(tidy_frame) if as_polars else tidy_frame
-
-        frame = pd.DataFrame(ind.get("values", []))
-        if not frame.empty and "datetime" in frame:
-            frame["datetime"] = pd.to_datetime(
-                frame["datetime"], utc=True, errors="coerce"
-            )
+            frame = _to_tidy(ind, indicator_id, time_trunc)
+        else:
+            frame = pd.DataFrame(ind.get("values", []))
+            if not frame.empty and "datetime" in frame:
+                frame["datetime"] = pd.to_datetime(
+                    frame["datetime"], utc=True, errors="coerce"
+                )
         frame.attrs["indicator_id"] = indicator_id
         frame.attrs["name"] = ind.get("name")
+        frame.attrs["magnitud"] = _quantity(ind)
         return as_polars_frame(frame) if as_polars else frame
 
     # -- files and incremental updates -------------------------------------
@@ -1372,6 +1375,9 @@ class EsiosClient(BaseClient):
         0.5.0 or earlier updated from inside a period, or one made with another
         ``time_trunc``.
 
+        Version 0.5.0 and earlier stored the quantity (``magnitud``) as the
+        ``unit`` of a tidy file; the update empties it for this indicator.
+
         Args:
             path (str | Path): The CSV to create or update in place.
             indicator_id (int | str): Numeric ESIOS indicator id.
@@ -1382,18 +1388,22 @@ class EsiosClient(BaseClient):
             pd.DataFrame: The new and revised rows (all rows on the first run);
             empty when the file was already up to date.
         """
-        return update_csv_file(path, self._update_rows(path, indicator_id, **kwargs))
+        fresh = self._update_rows(path, indicator_id, **kwargs)
+        changed = update_csv_file(path, fresh)
+        empty_quantity_units(path, fresh)
+        return changed
 
 
-def _unit(ind: dict[str, Any]) -> str | None:
+def _quantity(ind: dict[str, Any]) -> str | None:
     """
-    This function returns an indicator's unit (the name of its first ``magnitud``).
+    This function returns what an indicator measures (the name of its first ``magnitud``).
 
     Args:
         ind (dict[str, Any]): The raw ``indicator`` object.
 
     Returns:
-        str | None: The unit, e.g. ``"€/MWh"``, or ``None`` if not given.
+        str | None: The quantity in Spanish, e.g. ``"Precio"``, or ``None`` if
+        not given. It is not a unit, and the answer has none.
     """
     magnitudes = ind.get("magnitud") or []
     if magnitudes and isinstance(magnitudes[0], dict):
@@ -1438,7 +1448,7 @@ def _to_tidy(
             "geo_id": column("geo_id"),
             "geo_name": column("geo_name"),
             "value": column("value"),
-            "unit": _unit(ind),
+            "unit": None,
         },
         index=values.index,
     )

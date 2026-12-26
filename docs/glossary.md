@@ -21,8 +21,9 @@ geo id
   with `geo_ids` (e.g. `8741`, peninsular Spain).
 
 magnitud
-  The indicator's unit as ESIOS reports it (e.g. `€/MWh`); it becomes the
-  `unit` column of the tidy shape.
+  What an indicator measures, in Spanish (e.g. `Precio`). It is not a unit, and
+  ESIOS's answers have none: it is kept in the frame's `attrs`, and the `unit`
+  column of the tidy shape is empty.
 
 token
   The free personal ESIOS API key, read from `ESIOS_TOKEN` or passed as

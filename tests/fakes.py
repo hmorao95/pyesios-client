@@ -217,7 +217,7 @@ def hourly_payload(
     return {
         "indicator": {
             "name": "Combined cycle PVP",
-            "magnitud": [{"name": "€/MWh", "id": 23}],
+            "magnitud": [{"name": "Precio", "id": 23}],
             "values": rows,
         }
     }

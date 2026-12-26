@@ -272,7 +272,7 @@ def test_cli_tidy_parquet_and_update(
 ) -> None:
     """This function checks that --tidy, .parquet output, to-parquet and update-csv work through fire."""
     install(hourly_payload(1.0, 2.0))
-    assert "€/MWh" in fire.Fire(cli, command=["indicator", "44", "--tidy"])
+    assert "geo_name" in fire.Fire(cli, command=["indicator", "44", "--tidy"])
     fire.Fire(cli, command=["indicator", "44", "--out", "a.parquet"])
     assert len(pd.read_parquet(tmp_path / "outputs" / "a.parquet")) == 4
     status = fire.Fire(

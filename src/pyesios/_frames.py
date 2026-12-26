@@ -556,3 +556,35 @@ def update_csv_file(path: str | Path, fresh: pd.DataFrame) -> pd.DataFrame:
             result.rows,
         )
     return result.changes
+
+
+def empty_quantity_units(path: str | Path, fresh: pd.DataFrame) -> None:
+    """
+    This function empties the unit column of a tidy CSV where it holds the indicator's quantity.
+
+    Version 0.5.0 and earlier stored ESIOS's ``magnitud`` there, such as
+    ``Precio``, which is no unit. Only rows of the fetched indicator are
+    changed, so the file reads as one fetched whole; nothing else is touched.
+
+    Args:
+        path (str | Path): The CSV, already updated.
+        fresh (pd.DataFrame): The freshly fetched frame, with the quantity in
+            its ``attrs``.
+    """
+    quantity = fresh.attrs.get("magnitud")
+    if quantity is None or fresh.empty or "indicator_id" not in fresh.columns:
+        return
+    stored = pd.read_csv(path, dtype=str, keep_default_na=False)
+    wrong = stored["indicator_id"].isin(fresh["indicator_id"]) & (
+        stored["unit"] == quantity
+    )
+    if not wrong.any():
+        return
+    stored.loc[wrong, "unit"] = ""
+    write_frame(stored, path, "csv")
+    _log.info(
+        "Emptied the unit of %d rows in %s: %r is a quantity",
+        wrong.sum(),
+        path,
+        quantity,
+    )

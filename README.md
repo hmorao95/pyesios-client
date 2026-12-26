@@ -185,8 +185,9 @@ The default shape keeps the `datetime` ESIOS gives, which in the examples of its
 documentation is that of the first value. With `time_trunc=None` (the
 indicator's own granularity) timestamps that are all local midnights are dated
 the same way; others count as sub-daily. The dimension columns are strings
-(codes: `"884"`, `"8741"`), `value` is float64 and `unit` is the indicator's
-`magnitud` (e.g. `€/MWh`), `<NA>` when ESIOS gives none.
+(codes: `"884"`, `"8741"`), `value` is float64 and `unit` is
+`<NA>`: ESIOS names the quantity in Spanish (`magnitud`, such as `Precio`) and gives
+no unit. The quantity is in `tidy.attrs["magnitud"]`.
 
 ### Polars
 

@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org).
 - In the tidy shape a day, month or year is dated on its start, as documented. It had
   the time of its first value, so a month asked for from the 15th was dated on the
   15th, and two indicators for the same months could have different dates.
+- `unit` in the tidy shape held the quantity, such as `Precio`, since ESIOS's
+  `magnitud` was taken for a unit. ESIOS's answer has no unit, so `unit` is now
+  missing, and the quantity is in the frame's `attrs["magnitud"]`. The next
+  `update_csv` of a tidy file empties the unit of the rows of its indicator; these
+  do not count as changed rows. Fetch tidy Parquet files again.
 - A start or end written `YYYYMMDD` is read as that day, and as an end covers all of
   it. It was sent as it stood.
 - **Files to fetch again**, because of the faults above (every version up to 0.5.0):

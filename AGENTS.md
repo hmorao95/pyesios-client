@@ -153,6 +153,9 @@ codespell back to the versions in `uv.lock` if it moved them past those.
   range begins after it (`EsiosClient._update_rows`); `indicator` sends the range
   as given and logs a warning. Days, months and years are Spanish ones: test a
   change with the two days on which the clock changes (23 and 25 hours).
+- **Unit**: ESIOS's answers have none. `magnitud` is the quantity in Spanish
+  ("Precio", "Potencia"), so the tidy `unit` is missing and the quantity goes to
+  `attrs`; do not guess a unit from it.
 - **No cache**: the client keeps no disk cache of API answers (owner
   decision, 2026-12-05: provider terms restrict storing their content), so
   every call asks the API. Do not add one back; exports the user asks for

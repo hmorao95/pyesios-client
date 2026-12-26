@@ -50,7 +50,7 @@ def test_indicator_tidy_hourly_is_utc(
     assert list(frame["geo_id"]) == ["8741", "8741", "8742", "8742"]
     assert frame["date"].iloc[0] == pd.Timestamp("2023-12-31 23:00")
     assert set(frame["indicator_id"]) == {"44"}
-    assert set(frame["unit"]) == {"€/MWh"}
+    assert frame["unit"].isna().all()
 
 
 def test_indicator_tidy_daily_keeps_local_calendar_date(
@@ -155,6 +155,58 @@ def test_indicator_as_polars_missing(
         esios.indicator(44, as_polars=True)
     # The PyPI name esios-api, this package's old name, is another project's.
     assert "esios-api" not in str(info.value)
+
+
+@pytest.mark.parametrize("tidy", [False, True])
+def test_the_quantity_is_not_taken_for_a_unit(
+    esios: EsiosClient, *, tidy: bool
+) -> None:
+    """This function checks that ``magnitud``, such as "Precio", is an attribute and never a unit."""
+    install(hourly_payload(1.0, 2.0))
+    frame = esios.indicator(44, tidy=tidy)
+    assert frame.attrs == {
+        "indicator_id": 44,
+        "name": "Combined cycle PVP",
+        "magnitud": "Precio",
+    }
+    assert not frame.isin(["Precio"]).any(axis=None)
+    # An answer without the field, or with an empty one.
+    indicators: list[dict[str, object]] = [{}, {"magnitud": []}, {"magnitud": None}]
+    for indicator in indicators:
+        install({"indicator": indicator})
+        assert esios.indicator(44, tidy=tidy).attrs["magnitud"] is None
+
+
+def test_update_csv_empties_a_unit_that_is_a_quantity(
+    esios: EsiosClient, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """This function checks that a tidy file from version 0.5.0 loses the quantity in its unit column."""
+    caplog.set_level(logging.INFO, logger="pyesios")
+    path, whole = tmp_path / "x.csv", tmp_path / "whole.csv"
+    install(hourly_payload(1.0, 2.0, 3.0))
+    esios.update_csv(whole, 44, tidy=True)
+    old = pd.read_csv(whole, dtype=str).assign(unit="Precio")
+    old.loc[0, "value"] = "9.0"
+    others = [old.assign(indicator_id="7", unit="MWh"), old.assign(indicator_id="9")]
+    pd.concat([old, *others]).to_csv(path, index=False)
+    # The last hour lies outside the range fetched now. One value was revised;
+    # the unit is no revision.
+    install(hourly_payload(1.0, 2.0))
+    assert len(esios.update_csv(path, 44, tidy=True)) == 1
+    stored = pd.read_csv(path, dtype=str)
+    units = stored.fillna({"unit": "none"}).groupby("indicator_id")["unit"].unique()
+    assert {key: list(unit) for key, unit in units.items()} == {
+        "44": ["none"],
+        "7": ["MWh"],
+        "9": ["Precio"],
+    }
+    mine = stored[stored["indicator_id"] == "44"].reset_index(drop=True)
+    pd.testing.assert_frame_equal(mine, pd.read_csv(whole, dtype=str))
+    assert "Emptied the unit of 2 rows" in caplog.text
+    # Nothing left to do: the file is not written again.
+    before = path.stat().st_mtime_ns
+    assert esios.update_csv(path, 44, tidy=True).empty
+    assert path.stat().st_mtime_ns == before
 
 
 @pytest.mark.parametrize("tidy", [False, True])
