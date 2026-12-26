@@ -77,6 +77,15 @@ and this project adheres to [Semantic Versioning](https://semver.org).
     the one that was open.
   - **Tidy files made with these steps from inside a period**: their first date is
     not the start of its period. Fetch them again from the beginning of it.
+  - **CSVs with `time_trunc="hour"`** of a series with values every quarter of an
+    hour, if a start or end lay inside an hour, as `datetime.now()` does: that hour
+    can be partial, or have a second row that is not on the hour. These are not
+    detected. Delete the file and fetch it again.
+
+### Changed
+
+- The lock file for development moves to wrapkit 0.11.8. The supported range is
+  unchanged.
 
 ## [0.5.0] - 2026-12-24
 

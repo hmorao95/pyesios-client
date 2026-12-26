@@ -376,8 +376,8 @@ def _warn_partial(
             cut.append(f"the last ends at {closes:%Y-%m-%d %H:%M}")
     if cut:
         _log.warning(
-            "ESIOS combines only the values between start and end, so not every %s "
-            "is whole: %s",
+            "ESIOS combines only the values between start and end, so the %s at "
+            "the edge may be partial: %s",
             time_trunc,
             ", ".join(cut),
         )
