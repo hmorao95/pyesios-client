@@ -18,7 +18,8 @@ time_agg
 
 geo id
   A numeric geography code; an indicator's values can be filtered to one or more
-  with `geo_ids` (e.g. `8741`, peninsular Spain).
+  with `geo_ids`. Each indicator has its own: `8741` is the peninsular system in the
+  PVPC tariff (1001), and `3` is Spain in the spot price (600).
 
 magnitud
   What an indicator measures, in Spanish (e.g. `Precio`). It is not a unit, and

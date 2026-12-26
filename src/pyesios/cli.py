@@ -220,8 +220,9 @@ class _Cli:
             time_agg (str | None): ``sum`` or ``average``: how the values in
                 one ``time_trunc`` period are combined. ESIOS documents ``sum``
                 as its default; use ``average`` for prices.
-            geo_ids (int | list[int] | None): A geo id or a list of them, e.g.
-                ``8741`` for peninsular Spain.
+            geo_ids (int | list[int] | None): One of the indicator's geo ids or
+                a list of them, e.g. ``8741`` for peninsular Spain in ``1001``;
+                every area without it.
             out (str | None): Write here instead of printing; a ``.json`` suffix
                 writes JSON records, ``.parquet`` Parquet, anything else CSV.
             tidy (bool): Use the tidy columns ``date``, ``indicator_id``,

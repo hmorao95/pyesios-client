@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org).
   missing, and the quantity is in the frame's `attrs["magnitud"]`. The next
   `update_csv` of a tidy file empties the unit of the rows of its indicator; these
   do not count as changed rows. Fetch tidy Parquet files again.
+- The example for the spot price (indicator 600) asked for the area 8741, which that
+  indicator does not have, and left out `time_agg="average"`, which quarter-hourly
+  prices need. It now asks for Spain, 3. If you copied it with another area, check
+  that you averaged. The documentation also said that leaving out `geo_ids` gives the
+  national series: it gives every area of the indicator, so a sum over all rows
+  counts each period several times.
 - A start or end written `YYYYMMDD` is read as that day, and as an end covers all of
   it. It was sent as it stood.
 - **Files to fetch again**, because of the faults above (every version up to 0.5.0):

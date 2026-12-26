@@ -1175,8 +1175,9 @@ class EsiosClient(BaseClient):
                 sent only when given; ESIOS documents ``sum`` as its default,
                 so ask for ``"average"`` when grouping a price.
             geo_ids (int | str | Iterable[int | str] | None): An id or iterable
-                of ESIOS geo ids (e.g. ``8741`` for peninsular Spain). Omit for
-                the national series.
+                of the indicator's own geo ids (e.g. ``8741`` for peninsular
+                Spain in ``1001``, ``3`` for Spain in ``600``). Omit for every
+                area of the indicator, one row per period and area.
             as_dataframe (bool): Return a :class:`pandas.DataFrame` (default)
                 or the raw ``indicator`` dict.
             tidy (bool): Return the tidy long DataFrame described above.

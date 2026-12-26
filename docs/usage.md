@@ -22,11 +22,23 @@ cost = client.indicator(
     time_agg="average",
 )
 
-# Filter to peninsular Spain (geo id 8741), hourly
+# The day-ahead spot price in Spain (geo id 3 of this indicator), hourly averages
 df = client.indicator(
-    600, start="2025-01-01", end="2025-01-31", time_trunc="hour", geo_ids=8741
+    600,
+    start="2025-01-01",
+    end="2025-01-31",
+    time_trunc="hour",
+    time_agg="average",
+    geo_ids=3,
 )
 ```
+
+An indicator has its own areas, so look at the `geo_id` and `geo_name` columns of a
+short answer before you filter with `geo_ids`. The spot price (600) is given by
+country and has no `8741`, the id of the peninsular system in other indicators.
+Without `geo_ids` every area comes back, one row per period and area, and not a
+national series: five systems for the PVPC tariff (1001), six countries for the spot
+price. Choose one before you add up or average the rows.
 
 ESIOS combines the values that fall in one `time_trunc` period as `time_agg`
 says: `"sum"` or `"average"`. The client sends `time_agg` only when you give it,
